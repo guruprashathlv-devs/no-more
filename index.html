@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>NO MORE — Delete reality. Watch what breaks.</title>
+    <meta
+      name="description"
+      content="NO MORE is an interactive 3D planet-deletion sandbox. Remove the Moon, oceans, gravity, atmosphere, or physics and watch the chain reactions unfold."
+    />
+    <meta name="theme-color" content="#08111F" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2308111F'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%232563EB' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='6' fill='%23FFFFFF'/%3E%3C/svg%3E" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Montserrat:wght@300;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <!-- Full-bleed WebGL 3D canvas -->
+      <div id="canvas-root" aria-label="Interactive 3D Earth simulation"></div>
+
+      <!-- Minimalist Title Screen Overlay -->
+      <section id="title-screen" class="title-screen" aria-label="Title screen">
+        <div class="title-content">
+          <h1 class="brand-title">NO MORE</h1>
+          <p class="brand-tagline">Delete reality. Watch what breaks.</p>
+          <button id="btn-enter" class="btn-enter" type="button">ENTER</button>
+        </div>
+      </section>
+
+      <!-- Active Simulation HUD -->
+      <div id="hud" class="hud is-hidden" aria-hidden="true">
+        <!-- Top Header Bar -->
+        <header class="hud-header">
+          <div class="hud-brand">
+            <span class="hud-brand-mark">NO MORE</span>
+          </div>
+
+          <div class="hud-actions">
+            <button id="btn-endings" class="hud-chip" type="button" title="View discovered endings">
+              <span class="chip-dot"></span>
+              <span id="endings-counter">FOUND 0 / 16 ENDINGS</span>
+            </button>
+
+            <button
+              id="btn-mute"
+              class="hud-icon-btn"
+              type="button"
+              aria-label="Toggle audio mute"
+              title="Toggle audio (M)"
+            >
+              <svg id="icon-sound-on" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              </svg>
+              <svg id="icon-sound-off" class="is-hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <line x1="23" y1="9" x2="17" y2="15"></line>
+                <line x1="17" y1="9" x2="23" y2="15"></line>
+              </svg>
+            </button>
+
+            <button id="btn-restore" class="hud-restore-btn" type="button" title="Restore Earth (R)">
+              RESTORE
+            </button>
+          </div>
+        </header>
+
+        <!-- Floating Diagnostics Panel -->
+        <aside class="diagnostics" aria-label="Planetary diagnostics">
+          <div class="diag-row">
+            <span class="diag-label">TEMP</span>
+            <span id="stat-temp" class="diag-value">15.0°C</span>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">SEA LEVEL</span>
+            <span id="stat-sea" class="diag-value">+0 m</span>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">OXYGEN</span>
+            <span id="stat-o2" class="diag-value">21.0%</span>
+          </div>
+          <div class="diag-row">
+            <span class="diag-label">AXIS TILT</span>
+            <span id="stat-tilt" class="diag-value">23.4°</span>
+          </div>
+          <div class="diag-hab">
+            <div class="diag-hab-head">
+              <span class="diag-label">HABITABILITY</span>
+              <span id="stat-hab" class="diag-value diag-value--hab">100%</span>
+            </div>
+            <div class="hab-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="hab-bar-wrap">
+              <div id="hab-bar" class="hab-fill"></div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Subtle Unlock Toast -->
+        <div id="unlock-toast" class="unlock-toast" role="status" aria-live="polite">
+          <span class="toast-kicker">ENDING DISCOVERED</span>
+          <span id="toast-title" class="toast-title">Tidal Abyss</span>
+        </div>
+
+        <!-- Bottom Console Cluster -->
+        <section class="console-bottom" aria-label="Simulation controls">
+          <!-- Time-Jump Scrubber -->
+          <div class="time-scrubber">
+            <div class="time-scrubber-head">
+              <span class="time-label">TIME-JUMP</span>
+              <span id="time-readout" class="time-readout">0s</span>
+            </div>
+            <input
+              id="time-slider"
+              class="time-slider"
+              type="range"
+              min="0"
+              max="1"
+              step="0.001"
+              value="0"
+              aria-label="Time-jump acceleration slider"
+            />
+            <div class="time-ticks" aria-hidden="true">
+              <span>0s</span>
+              <span>1 Hour</span>
+              <span>1 Year</span>
+              <span>1,000 Years</span>
+            </div>
+          </div>
+
+          <!-- Delete Anything Dock -->
+          <nav id="delete-dock" class="delete-dock" aria-label="Delete reality toggles"></nav>
+
+          <!-- Live Event Ticker -->
+          <div class="event-ticker" role="log" aria-live="polite">
+            <span class="ticker-prompt">&gt;</span>
+            <span id="ticker-text" class="ticker-text">00:00 — Orbital console online. Earth nominal at 100%.</span>
+          </div>
+        </section>
+      </div>
+
+      <!-- Discovered Endings Gallery Modal -->
+      <div id="endings-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="endings-modal-title">
+        <div class="modal-panel modal-panel--wide">
+          <div class="modal-head">
+            <div>
+              <p class="modal-kicker">EXTINCTION ARCHIVE</p>
+              <h2 id="endings-modal-title" class="modal-title">FOUND 0 / 16 ENDINGS</h2>
+            </div>
+            <button id="btn-close-endings" class="hud-icon-btn" type="button" aria-label="Close endings archive">✕</button>
+          </div>
+          <div id="endings-grid" class="endings-grid"></div>
+        </div>
+      </div>
+
+      <!-- Cause of Extinction Share Card Modal -->
+      <div id="extinction-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="ext-title">
+        <div class="modal-panel share-card">
+          <div class="share-card-top">
+            <span id="ext-severity" class="ext-severity">CAUSE OF EXTINCTION</span>
+            <span class="ext-brand">NO MORE</span>
+          </div>
+          <h2 id="ext-title" class="ext-title">Tidal Abyss</h2>
+          <p id="ext-summary" class="ext-summary"></p>
+
+          <div class="ext-section">
+            <span class="ext-label">ACTIVE DELETIONS</span>
+            <div id="ext-deletions" class="ext-pills"></div>
+          </div>
+
+          <div class="ext-stats">
+            <div class="ext-stat">
+              <span class="ext-stat-k">TEMP</span>
+              <span id="ext-temp" class="ext-stat-v">0°C</span>
+            </div>
+            <div class="ext-stat">
+              <span class="ext-stat-k">SEA LEVEL</span>
+              <span id="ext-sea" class="ext-stat-v">0 m</span>
+            </div>
+            <div class="ext-stat">
+              <span class="ext-stat-k">OXYGEN</span>
+              <span id="ext-o2" class="ext-stat-v">0%</span>
+            </div>
+            <div class="ext-stat">
+              <span class="ext-stat-k">TIME</span>
+              <span id="ext-time" class="ext-stat-v">0s</span>
+            </div>
+          </div>
+
+          <div class="share-card-actions">
+            <button id="btn-download-card" class="btn-primary" type="button">DOWNLOAD PNG</button>
+            <button id="btn-copy-summary" class="btn-secondary" type="button">COPY</button>
+            <button id="btn-keep-exploring" class="btn-secondary" type="button">RESUME</button>
+            <button id="btn-ext-restore" class="btn-danger" type="button">RESTORE</button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
