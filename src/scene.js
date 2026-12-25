@@ -34,6 +34,8 @@ import {
   CINEMA_PASS_SHADER
 } from './shaders.js';
 import { VFXSystem } from './vfx.js';
+import { GlobalInfrastructure } from './infra.js';
+import { CitySkylines } from './citySkylines.js';
 
 function createSolarFlareTexture() {
   const size = 256;
@@ -108,6 +110,10 @@ export class PlanetScene {
     // Initialize state fields before scene builders reference them
     this.frozen = false;
     this.entered = false;
+    this.cameraMode = 'orbit'; // 'orbit' | 'drone' | 'photo'
+    this.diving = false;
+    this.diveTarget = { theta: 1.92, phi: 1.36, radius: 4.3 };
+    this.focusedCityId = 'tokyo';
     this.earthSpin = 0.25;
     this.moonAngle = 2.08;
     this.moonPos = new THREE.Vector3();
@@ -118,6 +124,9 @@ export class PlanetScene {
     this._initMoon();
     this._initCameraControls();
     this._loadPlanetaryTextures();
+
+    this.infra = new GlobalInfrastructure(this.earthSpinGroup);
+    this.skylines = new CitySkylines(this.earthSpinGroup);
 
     this.vfx = new VFXSystem(this.scene, this.renderer);
     this.vfx.effekseer.initIfAvailable(this.renderer).catch(() => {});
@@ -290,6 +299,8 @@ export class PlanetScene {
       uAtmosphere: { value: 0 },
       uFriction: { value: 0 },
       uMagnetosphere: { value: 0 },
+      uDarkness: { value: 0 },
+      uSoundPulse: { value: 0 },
       uThermalWave: { value: 0 },
       uHabitability: { value: 100 },
       uMeteorBurst: { value: 0 }
@@ -315,7 +326,8 @@ export class PlanetScene {
       uAtmosphere: { value: 0 },
       uFriction: { value: 0 },
       uGravity: { value: 0 },
-      uCold: { value: 0 }
+      uCold: { value: 0 },
+      uDarkness: { value: 0 }
     };
     this.cloudMesh = new THREE.Mesh(
       cloudGeo,
@@ -481,7 +493,7 @@ export class PlanetScene {
     };
     this.vel = { theta: 0, phi: 0 };
     this.targetRadius = 4.3;
-    this.minRadius = 2.05;
+    this.minRadius = 1.12;
     this.maxRadius = 8.4;
 
     this.isDragging = false;
@@ -497,6 +509,7 @@ export class PlanetScene {
       dom.setPointerCapture(e.pointerId);
       if (this.pointers.size === 1) {
         this.isDragging = true;
+        this.diving = false;
         dom.style.cursor = 'grabbing';
       } else if (this.pointers.size === 2) {
         const pts = Array.from(this.pointers.values());
@@ -557,12 +570,52 @@ export class PlanetScene {
     this.frozen = Boolean(frozen);
   }
 
+  setCameraMode(mode) {
+    this.cameraMode = mode;
+    if (mode === 'drone') {
+      this.focusCity(this.focusedCityId, 1.34);
+    }
+  }
+
+  focusCity(cityId, targetRad = 1.42) {
+    this.focusedCityId = cityId;
+    const dir = this.skylines?.getCityWorldDirection(cityId);
+    if (!dir) return;
+    const phi = THREE.MathUtils.clamp(Math.acos(THREE.MathUtils.clamp(dir.y, -1, 1)), 0.28, Math.PI - 0.28);
+    const theta = Math.atan2(dir.x, dir.z);
+    this.diveTarget = { theta, phi, radius: THREE.MathUtils.clamp(targetRad, this.minRadius, this.maxRadius) };
+    this.targetRadius = this.diveTarget.radius;
+    this.diving = true;
+  }
+
+  returnToOrbit() {
+    const isPortrait = this.height > this.width;
+    this.diving = false;
+    this.cameraMode = 'orbit';
+    this.targetRadius = isPortrait ? 5.5 : 4.65;
+  }
+
+  getAltitudeKm() {
+    // Geometric log-distance mapping from radius [1.12, 8.4] -> [0.5 km, 42,000 km]
+    const norm = THREE.MathUtils.clamp((this.spherical.radius - this.minRadius) / (4.85 - this.minRadius), 0, 1.4);
+    const km = 0.5 * Math.pow(40000, norm);
+    return km;
+  }
+
+  getCaptureStream(fps = 60) {
+    return typeof this.renderer.domElement.captureStream === 'function'
+      ? this.renderer.domElement.captureStream(fps)
+      : null;
+  }
+
   triggerVFX(id) {
     this.vfx.trigger(id, this.moonPos.clone());
   }
 
   reset() {
     this.frozen = false;
+    this.diving = false;
+    this.cameraMode = 'orbit';
     this.earthTiltGroup.rotation.z = THREE.MathUtils.degToRad(23.4);
     this.earthTiltGroup.rotation.x = 0;
     this.vfx.reset();
@@ -629,6 +682,8 @@ export class PlanetScene {
     this.earthUniforms.uAtmosphere.value = effects.atmosphere;
     this.earthUniforms.uFriction.value = effects.friction;
     this.earthUniforms.uMagnetosphere.value = effects.magnetosphere;
+    this.earthUniforms.uDarkness.value = effects.darkness || 0;
+    this.earthUniforms.uSoundPulse.value = pulses.soundPulse || 0;
     this.earthUniforms.uThermalWave.value = pulses.thermalWave;
     this.earthUniforms.uHabitability.value = telemetry.habitabilityPct;
     this.earthUniforms.uMeteorBurst.value = pulses.meteorBurst;
@@ -641,6 +696,7 @@ export class PlanetScene {
     this.cloudUniforms.uFriction.value = effects.friction;
     this.cloudUniforms.uGravity.value = effects.gravity;
     this.cloudUniforms.uCold.value = effects.cold;
+    this.cloudUniforms.uDarkness.value = effects.darkness || 0;
 
     // Atmosphere uniforms
     this.atmoUniforms.uSunDir.value.copy(sun);
@@ -650,20 +706,51 @@ export class PlanetScene {
     this.atmoUniforms.uHabitability.value = telemetry.habitabilityPct;
     this.atmoUniforms.uMagnetosphere.value = effects.magnetosphere;
 
+    // Update live infrastructure (flight arcs, satellites) & instanced city skylines
+    this.infra?.update(snapshot, dt);
+    this.skylines?.update(snapshot, simTime, this.spherical.radius);
+
     // Star scintillation & subtle drift
     this.starUniforms.uTime.value = simTime;
     this.starField.rotation.y += dt * 0.002;
 
-    // Subtle idle drift + inertia camera orbit
-    if (!this.isDragging && !this.frozen) {
-      this.spherical.theta += dt * (this.entered ? 0.018 : 0.038);
+    // Smooth geometric log-distance dive, drone skyline flythrough, or inertia orbit
+    if (this.diving && !this.frozen) {
+      let dTheta = this.diveTarget.theta - this.spherical.theta;
+      while (dTheta > Math.PI) dTheta -= Math.PI * 2;
+      while (dTheta < -Math.PI) dTheta += Math.PI * 2;
+      const lerpAmt = 1 - Math.exp(-3.4 * dt);
+      this.spherical.theta += dTheta * lerpAmt;
+      this.spherical.phi = THREE.MathUtils.lerp(this.spherical.phi, this.diveTarget.phi, lerpAmt);
+      // Logarithmic altitude glide for buttery orbit-to-street approach
+      const logCur = Math.log(Math.max(0.5, this.spherical.radius));
+      const logTgt = Math.log(Math.max(0.5, this.diveTarget.radius));
+      this.spherical.radius = Math.exp(THREE.MathUtils.lerp(logCur, logTgt, lerpAmt));
+      if (Math.abs(dTheta) < 0.008 && Math.abs(this.spherical.radius - this.diveTarget.radius) < 0.02) {
+        this.diving = false;
+      }
+    } else if (this.cameraMode === 'drone' && !this.isDragging && !this.frozen) {
+      const dir = this.skylines?.getCityWorldDirection(this.focusedCityId);
+      if (dir) {
+        const baseTheta = Math.atan2(dir.x, dir.z);
+        const basePhi = THREE.MathUtils.clamp(Math.acos(THREE.MathUtils.clamp(dir.y, -1, 1)), 0.3, Math.PI - 0.3);
+        this.spherical.theta = THREE.MathUtils.lerp(this.spherical.theta, baseTheta + Math.sin(simTime * 0.42) * 0.16, 1 - Math.exp(-2.8 * dt));
+        this.spherical.phi = THREE.MathUtils.lerp(this.spherical.phi, basePhi + Math.cos(simTime * 0.34) * 0.06, 1 - Math.exp(-2.8 * dt));
+        this.spherical.radius = THREE.MathUtils.lerp(this.spherical.radius, 1.32, 1 - Math.exp(-3.0 * dt));
+      }
+    } else {
+      if (!this.isDragging && !this.frozen && this.spherical.radius > 2.2) {
+        this.spherical.theta += dt * (this.entered ? 0.016 : 0.038);
+      }
+      this.spherical.theta += this.vel.theta;
+      this.spherical.phi = THREE.MathUtils.clamp(this.spherical.phi + this.vel.phi, 0.25, Math.PI - 0.25);
+      const damping = Math.exp(-5.8 * dt);
+      this.vel.theta *= damping;
+      this.vel.phi *= damping;
+      const logCur = Math.log(Math.max(0.5, this.spherical.radius));
+      const logTgt = Math.log(Math.max(0.5, this.targetRadius));
+      this.spherical.radius = Math.exp(THREE.MathUtils.lerp(logCur, logTgt, 1 - Math.exp(-5.4 * dt)));
     }
-    this.spherical.theta += this.vel.theta;
-    this.spherical.phi = THREE.MathUtils.clamp(this.spherical.phi + this.vel.phi, 0.28, Math.PI - 0.28);
-    const damping = Math.exp(-5.8 * dt);
-    this.vel.theta *= damping;
-    this.vel.phi *= damping;
-    this.spherical.radius = THREE.MathUtils.lerp(this.spherical.radius, this.targetRadius, 1 - Math.exp(-5.2 * dt));
 
     const r = this.spherical.radius;
     const sinPhi = Math.sin(this.spherical.phi);
@@ -671,23 +758,24 @@ export class PlanetScene {
     let camY = r * Math.cos(this.spherical.phi);
     let camZ = r * sinPhi * Math.cos(this.spherical.theta);
 
-    // Impact screen shake impulses
+    // Impact screen shake impulses scaled softly at street level
     if (pulses.shake > 0.001) {
-      const amp = pulses.shake * 0.095;
+      const amp = pulses.shake * THREE.MathUtils.lerp(0.018, 0.095, THREE.MathUtils.clamp((r - 1.12) / 3.0, 0, 1));
       camX += (Math.random() - 0.5) * amp;
       camY += (Math.random() - 0.5) * amp;
       camZ += (Math.random() - 0.5) * amp;
     }
 
     this.camera.position.set(camX, camY, camZ);
-    this.camera.lookAt(0, this.entered ? -0.34 : 0, 0);
+    const lookOffset = this.entered ? THREE.MathUtils.lerp(-0.02, -0.34, THREE.MathUtils.clamp((r - 1.25) / 2.8, 0, 1)) : 0;
+    this.camera.lookAt(0, lookOffset, 0);
 
     // GPU VFX particles
     this.vfx.update(snapshot, dt, this.camera);
 
     // Restrained bloom & dynamic chromatic aberration
     const danger = THREE.MathUtils.clamp((32 - telemetry.habitabilityPct) / 32, 0, 1);
-    this.bloomPass.strength = 0.22 + effects.magnetosphere * 0.14 + effects.rotation * 0.12 + pulses.chroma * 0.10;
+    this.bloomPass.strength = 0.22 + effects.magnetosphere * 0.14 + effects.rotation * 0.12 + (effects.darkness || 0) * 0.14 + pulses.chroma * 0.10;
     this.cinemaPass.uniforms.uChroma.value = pulses.chroma + effects.moon * 0.05;
     this.cinemaPass.uniforms.uDanger.value = danger;
 
@@ -696,6 +784,8 @@ export class PlanetScene {
 
   dispose() {
     window.removeEventListener('resize', this._onResizeBound);
+    this.infra?.dispose();
+    this.skylines?.dispose();
     this.vfx.dispose();
     this.flareTex.dispose();
     this.placeholderTex.dispose();

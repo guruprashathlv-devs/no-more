@@ -222,16 +222,21 @@ export class AudioEngine {
     const now = this.ctx.currentTime;
     const { effects, telemetry, timeSlider } = snapshot;
 
+    // SOUND deletion muffles the entire Web Audio master bus into eerie pressurized silence
+    const soundLevel = Math.max(0.0, 1.0 - (effects.sound || 0) * 1.15);
+    this.master?.gain.setTargetAtTime(this.muted ? 0 : 0.72 * soundLevel, now, 0.08);
+    if (soundLevel < 0.02) return;
+
     // Wind scales up dramatically when FRICTION is deleted, drops eerily when ATMOSPHERE is deleted
-    const airFactor = 1.0 - effects.atmosphere * 0.92;
-    const rawWind = (effects.friction * 0.32 + effects.oceans * 0.08 + effects.cold * 0.06 + timeSlider * 0.05) * airFactor;
+    const airFactor = 1.0 - effects.atmosphere * 0.94;
+    const rawWind = (effects.friction * 0.32 + effects.oceans * 0.08 + effects.cold * 0.06 + (effects.darkness || 0) * 0.04 + timeSlider * 0.05) * airFactor;
     const targetFreq = 220 + effects.friction * 780 + Math.sin(now * 0.8) * (40 + effects.friction * 160);
     this.windGain?.gain.setTargetAtTime(Math.min(0.28, rawWind), now, 0.12);
     this.windFilter?.frequency.setTargetAtTime(targetFreq, now, 0.15);
 
     // Subtle deep tension hum as habitability falls
     const stress = 1 - telemetry.habitabilityPct / 100;
-    this.ambientHumGain?.gain.setTargetAtTime(0.028 + stress * 0.075, now, 0.25);
+    this.ambientHumGain?.gain.setTargetAtTime((0.028 + stress * 0.075) * (0.25 + 0.75 * airFactor), now, 0.25);
 
     // Subtle Geiger / sonar warning tick below 25% habitability
     if (telemetry.habitabilityPct < 25 && telemetry.habitabilityPct > 0) {

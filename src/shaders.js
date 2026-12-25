@@ -171,6 +171,8 @@ uniform float uRotation;
 uniform float uAtmosphere;
 uniform float uFriction;
 uniform float uMagnetosphere;
+uniform float uDarkness;
+uniform float uSoundPulse;
 uniform float uThermalWave;
 uniform float uHabitability;
 uniform float uMeteorBurst;
@@ -348,6 +350,20 @@ void main() {
   // 7. Subtle supersonic dust streak when friction deleted
   lit += vec3(0.10, 0.12, 0.16) * uFriction * smoothstep(0.3, 0.9, abs(sin(n.y * 44.0 + uTime * 7.5)));
 
+  // 8. DARKNESS deleted: night hemisphere snaps into blinding shadowless white glare
+  if (uDarkness > 0.01) {
+    vec3 glare = albedo * 1.45 + vec3(0.95, 0.98, 1.0) * 0.42;
+    float nightSideOnly = smoothstep(0.25, -0.35, macroDotL);
+    lit = mix(lit, mix(lit * 1.38 + vec3(0.22), glare, nightSideOnly), uDarkness * 0.88);
+  }
+
+  // 9. SOUND deleted: subtle pressurized silence concentric ripple rings
+  if (uSoundPulse > 0.01) {
+    float ripple = sin(length(n.xz) * 28.0 - (1.0 - uSoundPulse) * 18.0);
+    float ring = smoothstep(0.88, 0.98, ripple) * uSoundPulse;
+    emissive += vec3(0.75, 0.90, 1.0) * ring * 0.65;
+  }
+
   gl_FragColor = vec4(lit + emissive, 1.0);
 }
 `;
@@ -385,6 +401,7 @@ uniform float uOceans;
 uniform float uAtmosphere;
 uniform float uFriction;
 uniform float uCold;
+uniform float uDarkness;
 
 varying vec2 vUv;
 varying vec3 vObjPos;
@@ -422,8 +439,8 @@ void main() {
   if (alpha < 0.015) discard;
 
   float NdotL = dot(N, L);
-  float sunLight = smoothstep(-0.18, 0.24, NdotL);
-  float dusk = exp(-pow((NdotL + 0.02) / 0.13, 2.0));
+  float sunLight = max(smoothstep(-0.18, 0.24, NdotL), uDarkness * 0.92);
+  float dusk = exp(-pow((NdotL + 0.02) / 0.13, 2.0)) * (1.0 - uDarkness);
 
   // Subtle silver-lining forward scattering when backlit by the Sun
   float backScatter = pow(max(dot(-V, L), 0.0), 4.0) * pow(max(1.0 - max(dot(N, V), 0.0), 0.0), 2.0);

@@ -1,19 +1,51 @@
 /**
  * NO MORE — Entry Point
- * Wires PlanetarySim, PlanetScene, AudioEngine, HUD telemetry,
- * Delete Dock, Time-Jump Scrubber, Endings Archive, and PNG Share Card export.
+ * Wires PlanetarySim (10 deletions / 20 endings / Global+Regional),
+ * PlanetScene (Orbit-to-City log dive, Infrastructure, Instanced Skylines),
+ * AudioEngine, ~15 Hz throttled HUD DOM updates, REC MediaRecorder, and Share Card PNG.
  */
 
+import { CITIES, formatCityLocalTime, parseCoordQuery } from './cities.js';
 import { DELETIONS, ENDINGS, PlanetarySim } from './sim.js';
 import { PlanetScene } from './scene.js';
 import { AudioEngine } from './audio.js';
 
 const el = (id) => document.getElementById(id);
+const KEYS_STORAGE = 'no-more:engine-keys:v1';
 
 const canvasRoot = el('canvas-root');
 const titleScreen = el('title-screen');
 const btnEnter = el('btn-enter');
+const btnExitPhoto = el('btn-exit-photo');
 const hud = el('hud');
+const altBadge = el('alt-badge');
+
+const btnScopeGlobal = el('btn-scope-global');
+const btnScopeRegional = el('btn-scope-regional');
+const btnCamOrbit = el('btn-cam-orbit');
+const btnCamDrone = el('btn-cam-drone');
+const btnCamPhoto = el('btn-cam-photo');
+const btnRec = el('btn-rec');
+const recLabel = el('rec-label');
+const btnSettings = el('btn-settings');
+const settingsModal = el('settings-modal');
+const btnCloseSettings = el('btn-close-settings');
+const inputCesium = el('input-cesium-token');
+const inputGoogle = el('input-google-key');
+const btnSaveSettings = el('btn-save-settings');
+const btnClearSettings = el('btn-clear-settings');
+
+const cityPinsWrap = el('city-pins');
+const citySearchForm = el('city-search-form');
+const citySearchInput = el('city-search-input');
+const btnRandomCity = el('btn-random-city');
+const cityNameEl = el('city-name');
+const cityStatusEl = el('city-status');
+const cityTimeEl = el('city-time');
+const cityPopEl = el('city-pop');
+const cityElevEl = el('city-elev');
+const citySurvEl = el('city-surv');
+
 const deleteDock = el('delete-dock');
 const timeSlider = el('time-slider');
 const timeReadout = el('time-readout');
@@ -57,7 +89,13 @@ const audio = new AudioEngine();
 let scene = null;
 let toastTimer = null;
 let activeExtinctionEnding = null;
+let mediaRecorder = null;
+let recChunks = [];
+let recStopTimer = null;
+let recCountdownInterval = null;
+
 const dockButtons = new Map();
+const cityPinButtons = new Map();
 
 function formatTemp(c) {
   return `${c.toFixed(1)}°C`;
@@ -66,6 +104,12 @@ function formatTemp(c) {
 function formatSea(m) {
   const rounded = Math.round(m);
   return `${rounded > 0 ? '+' : ''}${rounded} m`;
+}
+
+function formatAltitude(km) {
+  if (km >= 1000) return `ALT ${(Math.round(km / 100) * 100).toLocaleString()} km`;
+  if (km >= 10) return `ALT ${Math.round(km)} km`;
+  return `ALT ${km.toFixed(1)} km`;
 }
 
 function showToast(title) {
@@ -81,6 +125,62 @@ function updateEndingsCounter(count, total) {
   const label = `FOUND ${count} / ${total} ENDINGS`;
   endingsCounter.textContent = label;
   endingsModalTitle.textContent = label;
+}
+
+function refreshDockStates() {
+  const cityId = sim.activeCity?.id;
+  DELETIONS.forEach((d) => {
+    const btn = dockButtons.get(d.id);
+    if (!btn) return;
+    const isGlobal = Boolean(sim.active[d.id]);
+    const isRegional = !isGlobal && Boolean(sim.regional[cityId]?.[d.id]);
+    btn.classList.toggle('is-active', isGlobal);
+    btn.classList.toggle('is-regional', isRegional);
+    const stateEl = btn.querySelector('.dock-state');
+    if (stateEl) {
+      stateEl.textContent = isGlobal ? 'DELETED' : isRegional ? 'LOCAL' : 'INTACT';
+    }
+  });
+}
+
+function setCameraModeUI(mode) {
+  btnCamOrbit.classList.toggle('is-active', mode === 'orbit');
+  btnCamDrone.classList.toggle('is-active', mode === 'drone');
+  btnCamPhoto.classList.toggle('is-active', mode === 'photo');
+
+  if (mode === 'photo') {
+    hud.classList.add('is-hidden');
+    btnExitPhoto.classList.remove('is-hidden');
+  } else {
+    hud.classList.remove('is-hidden');
+    btnExitPhoto.classList.add('is-hidden');
+    scene?.setCameraMode(mode);
+  }
+}
+
+function jumpToCity(city, dive = true) {
+  sim.setActiveCity(city);
+  cityPinButtons.forEach((btn, id) => {
+    btn.classList.toggle('is-active', id === city.id);
+  });
+  if (dive && scene) {
+    scene.focusCity(city.id, 1.42);
+  }
+  refreshDockStates();
+  updateCityCard(sim.getSnapshot());
+}
+
+function updateCityCard(snapshot) {
+  const city = snapshot.activeCity;
+  if (!city) return;
+  const status = sim.getCityStatus(city);
+  cityNameEl.textContent = city.name.toUpperCase();
+  cityStatusEl.textContent = status.label;
+  cityStatusEl.className = `city-status is-${status.level}`;
+  cityTimeEl.textContent = formatCityLocalTime(city.tzOffset);
+  cityPopEl.textContent = city.population;
+  cityElevEl.textContent = `${city.elevationM} m`;
+  citySurvEl.textContent = `${status.survivalPct}%`;
 }
 
 function renderEndingsGallery(discoveredIds) {
@@ -103,9 +203,7 @@ function renderEndingsGallery(discoveredIds) {
     const hint = document.createElement('div');
     hint.className = 'ending-card-hint';
     if (isFound) {
-      const reqNames = ending.requires
-        .map((id) => DELETIONS.find((d) => d.id === id)?.short || id)
-        .join(' + ');
+      const reqNames = ending.requires.map((id) => DELETIONS.find((d) => d.id === id)?.short || id).join(' + ');
       hint.textContent = reqNames;
     } else {
       hint.textContent = `${ending.requires.length}-deletion combo`;
@@ -153,10 +251,9 @@ function buildShareCardPNG(ending, snapshot) {
   canvas.height = height;
   const ctx = canvas.getContext('2d');
 
-  ctx.fillStyle = '#08111F';
+  ctx.fillStyle = '#020408';
   ctx.fillRect(0, 0, width, height);
 
-  // Draw live WebGL planet capture on right side / full-bleed backdrop
   if (scene) {
     const img = scene.renderer.domElement;
     const scale = Math.max(width / img.width, height / img.height);
@@ -165,37 +262,31 @@ function buildShareCardPNG(ending, snapshot) {
     ctx.drawImage(img, (width - dw) / 2, (height - dh) / 2, dw, dh);
   }
 
-  // Dark editorial scrim on left for crisp readability
   const scrim = ctx.createLinearGradient(0, 0, width, 0);
-  scrim.addColorStop(0, 'rgba(8, 17, 31, 0.92)');
-  scrim.addColorStop(0.55, 'rgba(8, 17, 31, 0.62)');
-  scrim.addColorStop(1, 'rgba(8, 17, 31, 0.18)');
+  scrim.addColorStop(0, 'rgba(2, 4, 8, 0.92)');
+  scrim.addColorStop(0.55, 'rgba(2, 4, 8, 0.6)');
+  scrim.addColorStop(1, 'rgba(2, 4, 8, 0.16)');
   ctx.fillStyle = scrim;
   ctx.fillRect(0, 0, width, height);
 
-  // Border frame
   ctx.strokeStyle = 'rgba(255,255,255,0.14)';
   ctx.lineWidth = 2;
   ctx.strokeRect(24, 24, width - 48, height - 48);
 
-  // Brand top right
   ctx.fillStyle = 'rgba(255,255,255,0.75)';
   ctx.font = '600 18px Montserrat, Inter, sans-serif';
   ctx.textAlign = 'right';
   ctx.fillText('N O   M O R E', width - 56, 68);
 
-  // Severity label
   ctx.textAlign = 'left';
   ctx.fillStyle = '#EF4444';
   ctx.font = '600 16px "JetBrains Mono", monospace';
   ctx.fillText(`CAUSE OF EXTINCTION · ${ending.severity}`, 64, 150);
 
-  // Title
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '600 58px Montserrat, Inter, sans-serif';
+  ctx.font = '600 56px Montserrat, Inter, sans-serif';
   ctx.fillText(ending.title.toUpperCase(), 64, 224);
 
-  // Summary wrap
   ctx.fillStyle = 'rgba(255,255,255,0.78)';
   ctx.font = '400 22px Inter, sans-serif';
   const words = ending.summary.split(' ');
@@ -213,12 +304,10 @@ function buildShareCardPNG(ending, snapshot) {
   }
   if (line.trim()) ctx.fillText(line.trim(), 64, y);
 
-  // Active deletions line
   ctx.fillStyle = '#F59E0B';
   ctx.font = '600 14px "JetBrains Mono", monospace';
   ctx.fillText('DELETED: ' + sim.getActiveLabels().join('  ·  '), 64, 420);
 
-  // Telemetry stats bar
   const stats = [
     ['TEMP', formatTemp(snapshot.telemetry.tempC)],
     ['SEA LEVEL', formatSea(snapshot.telemetry.seaLevelM)],
@@ -235,7 +324,6 @@ function buildShareCardPNG(ending, snapshot) {
     ctx.fillText(v, sx, 528);
   });
 
-  // Footer
   ctx.fillStyle = 'rgba(255,255,255,0.5)';
   ctx.font = '500 14px "JetBrains Mono", monospace';
   ctx.fillText(`FOUND ${snapshot.discoveredCount} / ${snapshot.totalEndings} ENDINGS  —  Delete reality. Watch what breaks.`, 64, height - 56);
@@ -243,20 +331,74 @@ function buildShareCardPNG(ending, snapshot) {
   return canvas.toDataURL('image/png');
 }
 
+function stopRecording() {
+  clearTimeout(recStopTimer);
+  clearInterval(recCountdownInterval);
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+    mediaRecorder.stop();
+  }
+  btnRec.classList.remove('is-recording');
+  recLabel.textContent = 'REC';
+}
+
+function toggleRecording() {
+  if (mediaRecorder && mediaRecorder.state === 'recording') {
+    stopRecording();
+    return;
+  }
+  const stream = scene?.getCaptureStream(60);
+  if (!stream || typeof MediaRecorder === 'undefined') {
+    showToast('Recorder Unsupported');
+    return;
+  }
+
+  recChunks = [];
+  const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+    ? 'video/webm;codecs=vp9'
+    : 'video/webm';
+  try {
+    mediaRecorder = new MediaRecorder(stream, { mimeType: mime });
+  } catch {
+    showToast('Recorder Unavailable');
+    return;
+  }
+
+  mediaRecorder.ondataavailable = (e) => {
+    if (e.data && e.data.size > 0) recChunks.push(e.data);
+  };
+  mediaRecorder.onstop = () => {
+    if (!recChunks.length) return;
+    const blob = new Blob(recChunks, { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `no-more-${Date.now()}.webm`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    recChunks = [];
+  };
+
+  mediaRecorder.start();
+  let remaining = 12;
+  btnRec.classList.add('is-recording');
+  recLabel.textContent = `${remaining}s`;
+  recCountdownInterval = setInterval(() => {
+    remaining -= 1;
+    if (remaining > 0) recLabel.textContent = `${remaining}s`;
+  }, 1000);
+  recStopTimer = setTimeout(stopRecording, 12000);
+}
+
 const sim = new PlanetarySim({
   onLog: (entry) => {
     tickerText.textContent = `${entry.stamp} — ${entry.message}`;
     tickerText.className = `ticker-text${entry.level === 'critical' ? ' is-critical' : entry.level === 'gold' ? ' is-gold' : entry.level === 'restore' ? ' is-restore' : ''}`;
   },
-  onDelete: (id, isActive) => {
-    const btn = dockButtons.get(id);
-    if (btn) btn.classList.toggle('is-active', isActive);
-    const stateEl = btn?.querySelector('.dock-state');
-    if (stateEl) stateEl.textContent = isActive ? 'DELETED' : 'INTACT';
-
+  onDelete: (id, isActive, scope) => {
+    refreshDockStates();
     if (isActive) {
-      audio.playDelete(id);
-      scene?.triggerVFX(id);
+      if (id !== 'sound') audio.playDelete(id);
+      if (scope === 'global') scene?.triggerVFX(id);
     } else {
       audio.playRestore();
     }
@@ -273,24 +415,21 @@ const sim = new PlanetarySim({
   onRestore: () => {
     timeSlider.value = '0';
     timeReadout.textContent = '0s';
-    dockButtons.forEach((btn) => {
-      btn.classList.remove('is-active');
-      const stateEl = btn.querySelector('.dock-state');
-      if (stateEl) stateEl.textContent = 'INTACT';
-    });
+    refreshDockStates();
+    setCameraModeUI('orbit');
     closeExtinctionCard(true);
     scene?.reset();
     audio.playRestore();
   }
 });
 
-// Build the 8 interactive Delete Dock buttons
+// Build 10 Delete Dock buttons
 DELETIONS.forEach((d, idx) => {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.id = `del-${d.id}`;
   btn.className = 'dock-btn';
-  btn.title = `Toggle ${d.label} (${idx + 1})`;
+  btn.title = `Toggle ${d.label}${idx < 9 ? ` (${idx + 1})` : ' (0)'}`;
 
   const top = document.createElement('div');
   top.className = 'dock-top';
@@ -309,14 +448,38 @@ DELETIONS.forEach((d, idx) => {
     audio.unlock();
     sim.toggleDeletion(d.id);
   });
-
   dockButtons.set(d.id, btn);
   deleteDock.appendChild(btn);
+});
+
+// Build City Quick-Jump pills
+CITIES.forEach((city, idx) => {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.id = `city-${city.id}`;
+  btn.className = `city-pill${idx === 0 ? ' is-active' : ''}`;
+  btn.textContent = city.name;
+  btn.addEventListener('click', () => {
+    audio.unlock();
+    jumpToCity(city, true);
+  });
+  cityPinButtons.set(city.id, btn);
+  cityPinsWrap.appendChild(btn);
 });
 
 // Initialize 3D Scene
 scene = new PlanetScene(canvasRoot);
 updateEndingsCounter(sim.discovered.size, ENDINGS.length);
+updateCityCard(sim.getSnapshot());
+
+// Load saved optional 3D Tiles API keys
+try {
+  const savedKeys = JSON.parse(localStorage.getItem(KEYS_STORAGE) || '{}');
+  if (savedKeys.cesiumToken) inputCesium.value = savedKeys.cesiumToken;
+  if (savedKeys.googleKey) inputGoogle.value = savedKeys.googleKey;
+} catch {
+  // ignore
+}
 
 // Title Screen -> Live Simulation
 btnEnter.addEventListener('click', () => {
@@ -328,6 +491,78 @@ btnEnter.addEventListener('click', () => {
   audio.playRestore();
 });
 
+// Scope toggles
+btnScopeGlobal.addEventListener('click', () => {
+  sim.setScope('global');
+  btnScopeGlobal.classList.add('is-active');
+  btnScopeRegional.classList.remove('is-active');
+});
+btnScopeRegional.addEventListener('click', () => {
+  sim.setScope('regional');
+  btnScopeRegional.classList.add('is-active');
+  btnScopeGlobal.classList.remove('is-active');
+});
+
+// Camera modes
+btnCamOrbit.addEventListener('click', () => {
+  setCameraModeUI('orbit');
+  scene?.returnToOrbit();
+});
+btnCamDrone.addEventListener('click', () => setCameraModeUI('drone'));
+btnCamPhoto.addEventListener('click', () => setCameraModeUI('photo'));
+btnExitPhoto.addEventListener('click', () => setCameraModeUI('orbit'));
+
+// REC clip recorder
+btnRec.addEventListener('click', toggleRecording);
+
+// City search & random
+citySearchForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const res = parseCoordQuery(citySearchInput.value);
+  if (res) {
+    jumpToCity(res.city, res.type === 'city');
+    citySearchInput.value = '';
+    citySearchInput.blur();
+  }
+});
+btnRandomCity.addEventListener('click', () => {
+  audio.unlock();
+  const pick = CITIES[Math.floor(Math.random() * CITIES.length)];
+  jumpToCity(pick, true);
+});
+
+// Settings modal
+btnSettings.addEventListener('click', () => settingsModal.classList.remove('is-hidden'));
+btnCloseSettings.addEventListener('click', () => settingsModal.classList.add('is-hidden'));
+settingsModal.addEventListener('click', (e) => {
+  if (e.target === settingsModal) settingsModal.classList.add('is-hidden');
+});
+btnSaveSettings.addEventListener('click', () => {
+  try {
+    localStorage.setItem(
+      KEYS_STORAGE,
+      JSON.stringify({
+        cesiumToken: inputCesium.value.trim(),
+        googleKey: inputGoogle.value.trim()
+      })
+    );
+  } catch {
+    // ignore
+  }
+  showToast('Engine Keys Saved');
+  settingsModal.classList.add('is-hidden');
+});
+btnClearSettings.addEventListener('click', () => {
+  inputCesium.value = '';
+  inputGoogle.value = '';
+  try {
+    localStorage.removeItem(KEYS_STORAGE);
+  } catch {
+    // ignore
+  }
+  showToast('Default Engine Active');
+});
+
 // Time-Jump Scrubber
 timeSlider.addEventListener('input', (e) => {
   audio.unlock();
@@ -337,7 +572,6 @@ timeSlider.addEventListener('input', (e) => {
 });
 
 // Mute toggle
-btnMute.setAttribute('aria-pressed', 'false');
 btnMute.addEventListener('click', () => {
   const muted = audio.toggleMute();
   btnMute.setAttribute('aria-pressed', String(muted));
@@ -360,7 +594,7 @@ endingsModal.addEventListener('click', (e) => {
   if (e.target === endingsModal) endingsModal.classList.add('is-hidden');
 });
 
-// Download PNG Share Card
+// Share card PNG + Copy
 btnDownloadCard.addEventListener('click', () => {
   const snap = sim.getSnapshot();
   const ending = activeExtinctionEnding || sim.getDisplayEnding();
@@ -370,8 +604,6 @@ btnDownloadCard.addEventListener('click', () => {
   a.download = `no-more-${ending.id}.png`;
   a.click();
 });
-
-// Copy summary text
 btnCopySummary.addEventListener('click', async () => {
   const snap = sim.getSnapshot();
   const ending = activeExtinctionEnding || sim.getDisplayEnding();
@@ -379,9 +611,7 @@ btnCopySummary.addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(text);
     btnCopySummary.textContent = 'COPIED';
-    setTimeout(() => {
-      btnCopySummary.textContent = 'COPY';
-    }, 1600);
+    setTimeout(() => (btnCopySummary.textContent = 'COPY'), 1600);
   } catch {
     btnCopySummary.textContent = 'COPY';
   }
@@ -391,29 +621,39 @@ btnCopySummary.addEventListener('click', async () => {
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     endingsModal.classList.add('is-hidden');
+    settingsModal.classList.add('is-hidden');
     closeExtinctionCard(true);
+    setCameraModeUI('orbit');
     return;
   }
   if (e.target.tagName === 'INPUT') return;
-  if (titleScreen && !titleScreen.classList.contains('is-leaving')) {
+  if (!titleScreen.classList.contains('is-leaving')) {
     if (e.key === 'Enter' || e.key === ' ') btnEnter.click();
     return;
   }
   const lower = e.key.toLowerCase();
   if (lower === 'r') sim.restore();
   else if (lower === 'm') btnMute.click();
-  else {
+  else if (lower === 'o') {
+    setCameraModeUI('orbit');
+    scene?.returnToOrbit();
+  } else if (e.key === '0') {
+    audio.unlock();
+    sim.toggleDeletion(DELETIONS[9].id);
+  } else {
     const idx = parseInt(e.key, 10) - 1;
-    if (idx >= 0 && idx < DELETIONS.length) {
+    if (idx >= 0 && idx < 9) {
       audio.unlock();
       sim.toggleDeletion(DELETIONS[idx].id);
     }
   }
 });
 
-// Update diagnostics DOM cleanly
+// Throttled HUD DOM update (~15 Hz, decoupled from 60 FPS WebGL loop)
 function updateTelemetryUI(snapshot) {
   const { tempC, seaLevelM, oxygenPct, axisTiltDeg, habitabilityPct } = snapshot.telemetry;
+
+  altBadge.textContent = formatAltitude(scene.getAltitudeKm());
 
   statTemp.textContent = formatTemp(tempC);
   statTemp.className = `diag-value${tempC > 75 || tempC < -40 ? ' is-crit' : tempC > 35 || tempC < -10 ? ' is-warn' : ''}`;
@@ -433,10 +673,12 @@ function updateTelemetryUI(snapshot) {
   habBar.style.width = `${habitabilityPct}%`;
   habBar.style.backgroundColor = habRound <= 25 ? '#EF4444' : habRound <= 65 ? '#F59E0B' : '#2563EB';
   habBarWrap.setAttribute('aria-valuenow', String(habRound));
+
+  updateCityCard(snapshot);
 }
 
-// 60 FPS animation loop
 let lastTs = performance.now();
+let hudAccum = 0;
 function loop(ts) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
@@ -445,9 +687,13 @@ function loop(ts) {
   const snapshot = sim.step(dt);
   scene.update(snapshot, dt);
   audio.update(snapshot, dt);
-  updateTelemetryUI(snapshot);
+
+  hudAccum += dt;
+  if (hudAccum >= 0.066) {
+    hudAccum = 0;
+    updateTelemetryUI(snapshot);
+  }
 }
 requestAnimationFrame(loop);
 
-// Clean debug handle for quick inspection without cluttering global scope
 window.__NO_MORE__ = { sim, scene };
