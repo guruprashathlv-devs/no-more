@@ -649,51 +649,106 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// Throttled HUD DOM update (~15 Hz, decoupled from 60 FPS WebGL loop)
+// Dirty-checked HUD DOM updates throttled to ~12 Hz (never blocks GPU frame loop)
+const lastHud = {
+  alt: '',
+  temp: '',
+  tempCls: '',
+  sea: '',
+  seaCls: '',
+  o2: '',
+  o2Cls: '',
+  tilt: '',
+  tiltCls: '',
+  hab: '',
+  habCls: '',
+  habW: '',
+  habBg: ''
+};
+
 function updateTelemetryUI(snapshot) {
   const { tempC, seaLevelM, oxygenPct, axisTiltDeg, habitabilityPct } = snapshot.telemetry;
 
-  altBadge.textContent = formatAltitude(scene.getAltitudeKm());
+  const altStr = formatAltitude(scene.getAltitudeKm());
+  if (altStr !== lastHud.alt) {
+    lastHud.alt = altStr;
+    altBadge.textContent = altStr;
+  }
 
-  statTemp.textContent = formatTemp(tempC);
-  statTemp.className = `diag-value${tempC > 75 || tempC < -40 ? ' is-crit' : tempC > 35 || tempC < -10 ? ' is-warn' : ''}`;
+  const tempStr = formatTemp(tempC);
+  const tempCls = `diag-value${tempC > 75 || tempC < -40 ? ' is-crit' : tempC > 35 || tempC < -10 ? ' is-warn' : ''}`;
+  if (tempStr !== lastHud.temp) { lastHud.temp = tempStr; statTemp.textContent = tempStr; }
+  if (tempCls !== lastHud.tempCls) { lastHud.tempCls = tempCls; statTemp.className = tempCls; }
 
-  statSea.textContent = formatSea(seaLevelM);
-  statSea.className = `diag-value${seaLevelM < -500 || seaLevelM > 90 ? ' is-crit' : Math.abs(seaLevelM) > 15 ? ' is-warn' : ''}`;
+  const seaStr = formatSea(seaLevelM);
+  const seaCls = `diag-value${seaLevelM < -500 || seaLevelM > 90 ? ' is-crit' : Math.abs(seaLevelM) > 15 ? ' is-warn' : ''}`;
+  if (seaStr !== lastHud.sea) { lastHud.sea = seaStr; statSea.textContent = seaStr; }
+  if (seaCls !== lastHud.seaCls) { lastHud.seaCls = seaCls; statSea.className = seaCls; }
 
-  statO2.textContent = `${oxygenPct.toFixed(1)}%`;
-  statO2.className = `diag-value${oxygenPct < 8 ? ' is-crit' : oxygenPct < 16 ? ' is-warn' : ''}`;
+  const o2Str = `${oxygenPct.toFixed(1)}%`;
+  const o2Cls = `diag-value${oxygenPct < 8 ? ' is-crit' : oxygenPct < 16 ? ' is-warn' : ''}`;
+  if (o2Str !== lastHud.o2) { lastHud.o2 = o2Str; statO2.textContent = o2Str; }
+  if (o2Cls !== lastHud.o2Cls) { lastHud.o2Cls = o2Cls; statO2.className = o2Cls; }
 
-  statTilt.textContent = `${axisTiltDeg.toFixed(1)}°`;
-  statTilt.className = `diag-value${Math.abs(axisTiltDeg - 23.4) > 22 ? ' is-crit' : Math.abs(axisTiltDeg - 23.4) > 8 ? ' is-warn' : ''}`;
+  const tiltStr = `${axisTiltDeg.toFixed(1)}°`;
+  const tiltCls = `diag-value${Math.abs(axisTiltDeg - 23.4) > 22 ? ' is-crit' : Math.abs(axisTiltDeg - 23.4) > 8 ? ' is-warn' : ''}`;
+  if (tiltStr !== lastHud.tilt) { lastHud.tilt = tiltStr; statTilt.textContent = tiltStr; }
+  if (tiltCls !== lastHud.tiltCls) { lastHud.tiltCls = tiltCls; statTilt.className = tiltCls; }
 
   const habRound = Math.round(habitabilityPct);
-  statHab.textContent = `${habRound}%`;
-  statHab.className = `diag-value diag-value--hab${habRound <= 25 ? ' is-crit' : habRound <= 65 ? ' is-warn' : ''}`;
-  habBar.style.width = `${habitabilityPct}%`;
-  habBar.style.backgroundColor = habRound <= 25 ? '#EF4444' : habRound <= 65 ? '#F59E0B' : '#2563EB';
-  habBarWrap.setAttribute('aria-valuenow', String(habRound));
+  const habStr = `${habRound}%`;
+  const habCls = `diag-value diag-value--hab${habRound <= 25 ? ' is-crit' : habRound <= 65 ? ' is-warn' : ''}`;
+  const habBg = habRound <= 25 ? '#EF4444' : habRound <= 65 ? '#F59E0B' : '#2563EB';
+  if (habStr !== lastHud.hab) {
+    lastHud.hab = habStr;
+    statHab.textContent = habStr;
+    habBarWrap.setAttribute('aria-valuenow', String(habRound));
+  }
+  if (habCls !== lastHud.habCls) { lastHud.habCls = habCls; statHab.className = habCls; }
+  if (habStr !== lastHud.habW) { lastHud.habW = habStr; habBar.style.width = `${habitabilityPct.toFixed(1)}%`; }
+  if (habBg !== lastHud.habBg) { lastHud.habBg = habBg; habBar.style.backgroundColor = habBg; }
 
   updateCityCard(snapshot);
 }
 
+// Frame-rate independent animation loop via renderer.setAnimationLoop()
 let lastTs = performance.now();
 let hudAccum = 0;
-function loop(ts) {
-  requestAnimationFrame(loop);
-  const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
-  lastTs = ts;
+let isTabHidden = document.hidden;
+
+function renderFrame(ts) {
+  if (isTabHidden) return;
+  const now = typeof ts === 'number' ? ts : performance.now();
+  const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+  lastTs = now;
 
   const snapshot = sim.step(dt);
   scene.update(snapshot, dt);
   audio.update(snapshot, dt);
 
   hudAccum += dt;
-  if (hudAccum >= 0.066) {
+  if (hudAccum >= 0.082) {
     hudAccum = 0;
     updateTelemetryUI(snapshot);
   }
 }
-requestAnimationFrame(loop);
 
-window.__NO_MORE__ = { sim, scene };
+document.addEventListener('visibilitychange', () => {
+  isTabHidden = document.hidden;
+  if (isTabHidden) {
+    scene.renderer.setAnimationLoop(null);
+  } else {
+    lastTs = performance.now();
+    scene.renderer.setAnimationLoop(renderFrame);
+  }
+});
+
+if (!isTabHidden) {
+  scene.renderer.setAnimationLoop(renderFrame);
+}
+
+window.__NO_MORE__ = {
+  sim,
+  scene,
+  getPerfReport: () => scene.getPerfReport()
+};

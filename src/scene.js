@@ -95,17 +95,23 @@ export class PlanetScene {
       powerPreference: 'high-performance',
       preserveDrawingBuffer: true
     });
-    this.pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    this.isMobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent || '') || window.innerWidth <= 768;
+    this.pixelRatio = this.isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 2);
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(this.width, this.height);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.info.autoReset = false;
     container.appendChild(this.renderer.domElement);
 
-    this.maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    this.maxAnisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    this.useComposer = !this.isMobile;
     this.placeholderTex = createPlaceholderTexture();
     this.loader = new THREE.TextureLoader();
+    this.loadedTextures = [];
+    this._perfAccum = 0;
 
     // Initialize state fields before scene builders reference them
     this.frozen = false;
@@ -428,11 +434,13 @@ export class PlanetScene {
     this.loader.load(
       path,
       (tex) => {
-        tex.colorSpace = isSRGB ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+        tex.colorSpace = isSRGB ? THREE.SRGBColorSpace : THREE.LinearSRGBColorSpace;
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.generateMipmaps = true;
         tex.anisotropy = this.maxAnisotropy;
         tex.needsUpdate = true;
+        this.loadedTextures.push(tex);
         onLoad(tex);
       },
       undefined,
@@ -609,7 +617,22 @@ export class PlanetScene {
   }
 
   triggerVFX(id) {
-    this.vfx.trigger(id, this.moonPos.clone());
+    this.vfx.trigger(id, this.moonPos);
+  }
+
+  getPerfReport() {
+    const info = this.renderer.info;
+    return {
+      calls: info.render.calls,
+      triangles: info.render.triangles,
+      lines: info.render.lines,
+      points: info.render.points,
+      geometries: info.memory.geometries,
+      textures: info.memory.textures,
+      programs: info.programs ? info.programs.length : 0,
+      pixelRatio: this.pixelRatio,
+      composerEnabled: this.useComposer
+    };
   }
 
   reset() {
@@ -630,13 +653,17 @@ export class PlanetScene {
   resize() {
     this.width = this.container.clientWidth || window.innerWidth;
     this.height = this.container.clientHeight || window.innerHeight;
-    this.pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    this.isMobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent || '') || window.innerWidth <= 768;
+    this.pixelRatio = this.isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    this.useComposer = !this.isMobile;
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(this.width, this.height);
-    this.composer.setSize(this.width, this.height);
-    this.bloomPass.setSize(this.width, this.height);
+    if (this.useComposer) {
+      this.composer.setSize(this.width, this.height);
+      this.bloomPass.setSize(this.width, this.height);
+    }
     this.starUniforms.uPixelRatio.value = this.pixelRatio;
     this.cinemaPass.uniforms.uResolution.value.set(this.width, this.height);
   }
@@ -667,10 +694,11 @@ export class PlanetScene {
     this.auroraUniforms.uTime.value = simTime;
     this.auroraUniforms.uMagnetosphere.value = effects.magnetosphere;
     this.auroraUniforms.uAuroraFlash.value = pulses.auroraFlash;
-    this.auroraGroup.children.forEach((band) => {
+    for (let i = 0; i < this.auroraGroup.children.length; i++) {
+      const band = this.auroraGroup.children[i];
       band.rotation.y += dt * (0.11 + effects.friction * 0.5);
       band.visible = band.userData.globalOnly ? effects.magnetosphere > 0.05 || pulses.auroraFlash > 0.05 : true;
-    });
+    }
 
     // Earth uniforms
     const sun = this.baseSunDir;
@@ -706,8 +734,8 @@ export class PlanetScene {
     this.atmoUniforms.uHabitability.value = telemetry.habitabilityPct;
     this.atmoUniforms.uMagnetosphere.value = effects.magnetosphere;
 
-    // Update live infrastructure (flight arcs, satellites) & instanced city skylines
-    this.infra?.update(snapshot, dt);
+    // Update live infrastructure (batched arcs & satellites) & instanced city skylines
+    this.infra?.update(snapshot);
     this.skylines?.update(snapshot, simTime, this.spherical.radius);
 
     // Star scintillation & subtle drift
@@ -722,7 +750,6 @@ export class PlanetScene {
       const lerpAmt = 1 - Math.exp(-3.4 * dt);
       this.spherical.theta += dTheta * lerpAmt;
       this.spherical.phi = THREE.MathUtils.lerp(this.spherical.phi, this.diveTarget.phi, lerpAmt);
-      // Logarithmic altitude glide for buttery orbit-to-street approach
       const logCur = Math.log(Math.max(0.5, this.spherical.radius));
       const logTgt = Math.log(Math.max(0.5, this.diveTarget.radius));
       this.spherical.radius = Math.exp(THREE.MathUtils.lerp(logCur, logTgt, lerpAmt));
@@ -734,8 +761,9 @@ export class PlanetScene {
       if (dir) {
         const baseTheta = Math.atan2(dir.x, dir.z);
         const basePhi = THREE.MathUtils.clamp(Math.acos(THREE.MathUtils.clamp(dir.y, -1, 1)), 0.3, Math.PI - 0.3);
-        this.spherical.theta = THREE.MathUtils.lerp(this.spherical.theta, baseTheta + Math.sin(simTime * 0.42) * 0.16, 1 - Math.exp(-2.8 * dt));
-        this.spherical.phi = THREE.MathUtils.lerp(this.spherical.phi, basePhi + Math.cos(simTime * 0.34) * 0.06, 1 - Math.exp(-2.8 * dt));
+        const amt = 1 - Math.exp(-2.8 * dt);
+        this.spherical.theta = THREE.MathUtils.lerp(this.spherical.theta, baseTheta + Math.sin(simTime * 0.42) * 0.16, amt);
+        this.spherical.phi = THREE.MathUtils.lerp(this.spherical.phi, basePhi + Math.cos(simTime * 0.34) * 0.06, amt);
         this.spherical.radius = THREE.MathUtils.lerp(this.spherical.radius, 1.32, 1 - Math.exp(-3.0 * dt));
       }
     } else {
@@ -758,7 +786,6 @@ export class PlanetScene {
     let camY = r * Math.cos(this.spherical.phi);
     let camZ = r * sinPhi * Math.cos(this.spherical.theta);
 
-    // Impact screen shake impulses scaled softly at street level
     if (pulses.shake > 0.001) {
       const amp = pulses.shake * THREE.MathUtils.lerp(0.018, 0.095, THREE.MathUtils.clamp((r - 1.12) / 3.0, 0, 1));
       camX += (Math.random() - 0.5) * amp;
@@ -770,25 +797,52 @@ export class PlanetScene {
     const lookOffset = this.entered ? THREE.MathUtils.lerp(-0.02, -0.34, THREE.MathUtils.clamp((r - 1.25) / 2.8, 0, 1)) : 0;
     this.camera.lookAt(0, lookOffset, 0);
 
-    // GPU VFX particles
     this.vfx.update(snapshot, dt, this.camera);
 
-    // Restrained bloom & dynamic chromatic aberration
-    const danger = THREE.MathUtils.clamp((32 - telemetry.habitabilityPct) / 32, 0, 1);
-    this.bloomPass.strength = 0.22 + effects.magnetosphere * 0.14 + effects.rotation * 0.12 + (effects.darkness || 0) * 0.14 + pulses.chroma * 0.10;
-    this.cinemaPass.uniforms.uChroma.value = pulses.chroma + effects.moon * 0.05;
-    this.cinemaPass.uniforms.uDanger.value = danger;
+    this.renderer.info.reset();
 
-    this.composer.render();
+    // Adaptive rendering: full EffectComposer on desktop, lean single-pass render on mobile
+    if (this.useComposer) {
+      const danger = THREE.MathUtils.clamp((32 - telemetry.habitabilityPct) / 32, 0, 1);
+      this.bloomPass.strength = 0.22 + effects.magnetosphere * 0.14 + effects.rotation * 0.12 + (effects.darkness || 0) * 0.14 + pulses.chroma * 0.10;
+      this.cinemaPass.uniforms.uChroma.value = pulses.chroma + effects.moon * 0.05;
+      this.cinemaPass.uniforms.uDanger.value = danger;
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
+
+    // Dev-only 1 Hz draw-call & memory audit log (never logs every frame)
+    if (import.meta.env?.DEV) {
+      this._perfAccum += dt;
+      if (this._perfAccum >= 1.0) {
+        this._perfAccum = 0;
+        const p = this.getPerfReport();
+        console.debug(`[NO MORE perf] calls=${p.calls} tris=${p.triangles} geos=${p.geometries} tex=${p.textures} dpr=${p.pixelRatio} composer=${p.composerEnabled}`);
+      }
+    }
   }
 
   dispose() {
     window.removeEventListener('resize', this._onResizeBound);
+    this.renderer.setAnimationLoop(null);
     this.infra?.dispose();
     this.skylines?.dispose();
     this.vfx.dispose();
-    this.flareTex.dispose();
-    this.placeholderTex.dispose();
+    this.scene.traverse((child) => {
+      if (child.geometry) child.geometry.dispose();
+      if (child.material) {
+        if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
+        else child.material.dispose();
+      }
+    });
+    this.loadedTextures.forEach((t) => t.dispose());
+    this.loadedTextures.length = 0;
+    this.flareTex?.dispose();
+    this.placeholderTex?.dispose();
+    this.composer?.renderTarget1?.dispose();
+    this.composer?.renderTarget2?.dispose();
+    this.bloomPass?.dispose?.();
     this.renderer.dispose();
   }
 }

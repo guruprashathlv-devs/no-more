@@ -338,12 +338,14 @@ export class VFXSystem {
   }
 
   trigger(id, moonPos) {
-    this.effekseer.play(id, id === 'moon' && moonPos ? moonPos : new THREE.Vector3());
+    if (!this._zeroVec) this._zeroVec = new THREE.Vector3();
+    if (!this._defaultMoon) this._defaultMoon = new THREE.Vector3(2.7, 0.2, 0);
+    this.effekseer.play(id, id === 'moon' && moonPos ? moonPos : this._zeroVec);
 
     if (id === 'moon') {
       this.moonShockProgress = 0.0;
       this.moonShockMesh.visible = true;
-      this.moonShockMesh.position.copy(moonPos || new THREE.Vector3(2.7, 0.2, 0));
+      this.moonShockMesh.position.copy(moonPos || this._defaultMoon);
       this.moonShockMesh.scale.setScalar(4.8);
     } else if (id === 'cold') {
       this.thermalShockProgress = 0.0;
