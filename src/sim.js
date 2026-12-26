@@ -111,6 +111,42 @@ const CUSTOM_OUTCOMES = [
   (w) => `${w} vanishes cleanly. An eerie golden hush settles in.`
 ];
 
+export const LAYER_INFO = {
+  oceans: 'Earth loses 97% of its water and heat buffer. Exposed abyssal trenches and the Mid-Atlantic Ridge turn into arid salt flats within decades, triggering global dust storms and extreme daytime temperature swings.',
+  clouds: 'Without reflective cloud cover, Earth absorbs dramatically more solar radiation while rainfall halts completely. Continents bake under relentless clear skies until rivers and crops dry out.',
+  atmosphere: 'Surface air pressure drops to vacuum in seconds. The blue sky snaps pitch black, oceans boil into space, and unfiltered solar radiation scorches the bare crust.',
+  gravity: 'Binding force weakens, letting oceans, loose soil, and urban debris peel away along curved escape arcs. Earth sheds its protective air shell into a drifting planetary ring.',
+  moon: 'Tidal cycles collapse and Earth’s axial tilt begins oscillating chaotically over geological time. Coastal ecosystems unravel and seasons swing wildly between hemispheres.',
+  cold: 'Polar ice caps flash-melt and high-latitude permafrost releases trapped heat. Sea levels surge while crimson thermal anomalies ripple across equatorial continents.',
+  rotation: 'The day/night terminator locks permanently in place. One hemisphere bakes into fractured magma deserts while the opposite side freezes beneath crystalline ice sheets.',
+  magnetosphere: 'Solar wind strikes the upper atmosphere directly without shielding. Blinding emerald and electric-blue auroras engulf non-polar latitudes as satellites and radio grids fail.',
+  asteroid: 'A hypervelocity impactor tears through the atmosphere in seconds, carving a glowing thermal crater. Global ejecta plumes dim sunlight for years across every continent.',
+  'solar-flare': 'A massive coronal mass ejection slams into Earth’s magnetic field. Violet-emerald auroras sweep toward the equator while high-voltage transformers overload.',
+  supervolcano: 'Continental magma chambers erupt simultaneously, blanketing skies in dense volcanic ash. Global sunlight dims sharply, triggering a severe multi-year volcanic winter.',
+  megatsunami: 'Multiple concentric wave crests race outward across ocean basins at jetliner speeds. Low-lying megacities and coastal plains are flooded in minutes.',
+  'ice-age': 'Runaway ice-albedo feedback accelerates polar glaciation toward the equator. Reflecting more sunlight cools oceans further until continents sit beneath towering glaciers.',
+  'mag-reversal': 'Earth’s dipole field weakens and fragments as magnetic poles swap hemispheres. Auroral bands migrate erratically across mid-latitudes and navigation systems scramble.',
+  'emp-blackout': 'An electromagnetic shockwave cascades across urban corridors sector by sector. Night-side city lights, telecoms, and power grids drop dark simultaneously.',
+  'oxygen-collapse': 'Atmospheric oxygen plummets below breathable levels while amber dust haze envelops the biosphere. Combustion halts and complex surface life rapidly collapses.',
+  hatred: 'Deleting hatred removes the primary driver of conflict escalation. Global hostility subsides into cooperative calm, stabilizing trade routes and urban corridors.',
+  hope: 'Without collective optimism, long-term restraint and diplomacy fracture. Nations shift toward short-term survival postures, triggering rapid geopolitical destabilization.',
+  jealousy: 'Removing rivalry dissolves zero-sum competition across nations and markets. Resources redistribute more smoothly and global tension fades.',
+  love: 'Erasing empathy and attachment collapses deterrence and social trust within minutes. Escalation spirals globally into ballistic launches and fractured cities.',
+  shame: 'Without moral or social accountability, unchecked ambition accelerates recklessly. Guardrails break down across borders, sparking unpredictable flare-ups.',
+  fear: 'Deleting fear removes caution and strategic deterrence alike. High-energy conflict and risky border breakdowns cascade simultaneously.',
+  greed: 'Erasing excess extraction relieves pressure on ecosystems and cities. Energy consumption balances and planetary stability climbs steadily.',
+  cities: 'Urban infrastructure vanishes instantly across continents. Night-side golden light corridors go dark as humanity returns to dispersed rural settlements.',
+  money: 'Global markets and currency networks freeze overnight. Industrial supply chains pause and city lights dim sharply to essential services.',
+  power: 'Continental electrical grids drop offline together. The dark hemisphere turns pitch black within seconds until backup generation recovers.',
+  borders: 'Artificial geopolitical lines dissolve into unified continental regions. Trade and migration flow freely without territorial friction.'
+};
+
+export function getLayerInfo(layer) {
+  if (!layer) return 'Select any layer to see what happens physically or socially when it is removed or triggered.';
+  if (LAYER_INFO[layer.id]) return LAYER_INFO[layer.id];
+  return `Removing ${layer.label} disrupts the hidden balance holding modern civilization together. Expect cascading behavioral shifts and unexpected adaptation across cities worldwide.`;
+}
+
 export function getTimeLabel(norm) {
   const t = clamp(norm, 0, 1);
   if (t < 0.05) return 'PRESENT DAY';
@@ -168,7 +204,9 @@ export class RealitySim {
       iceAge: 0,
       magReversal: 0,
       empBlackout: 0,
-      oxygenCollapse: 0
+      oxygenCollapse: 0,
+      chaosLevel: 0,
+      empWave: 0
     };
 
     this.pulses = {
@@ -560,6 +598,10 @@ export class RealitySim {
     s.magReversal = lerp(s.magReversal, dReversal, k);
     s.empBlackout = lerp(s.empBlackout, dEmp, 1 - Math.exp(-4.5 * dt));
     s.oxygenCollapse = lerp(s.oxygenCollapse, dOxygen, 1 - Math.exp(-2.2 * dt));
+    const vShame = this.getLayerValue('shame');
+    const chaosTarget = clamp((1.0 - vFear) * 0.6 + (1.0 - vShame) * 0.48, 0, 1);
+    s.chaosLevel = lerp(s.chaosLevel, chaosTarget, k);
+    s.empWave = dEmp > 0.05 ? Math.min(2.4, s.empWave + dt * 1.15) : 0;
 
     this.pulses.shake = Math.max(0, this.pulses.shake - dt * 2.1);
     this.pulses.shockwave = Math.max(0, this.pulses.shockwave - dt * 0.8);

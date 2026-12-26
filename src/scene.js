@@ -40,15 +40,42 @@ function createPlaceholderTexture() {
   return tex;
 }
 
-export function detectQualityTier() {
+export function detectQualityTier(gl = null) {
   if (typeof window === 'undefined') return 'balanced';
   const isSmall = window.innerWidth < 768;
   const isMobileUA = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent || '');
   const lowCores = (navigator.hardwareConcurrency || 8) <= 4;
   const lowMem = (navigator.deviceMemory || 8) <= 4;
-  if (isSmall || (isMobileUA && (lowCores || lowMem))) return 'low';
+  let gpu = '';
+  if (gl) {
+    try {
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      if (ext) gpu = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '').toLowerCase();
+    } catch {}
+  }
+  const budgetGpu = /swiftshader|llvmpipe|mali-g5|adreno 5|intel.*hd|uhd 6/i.test(gpu);
+  const flagshipGpu = /rtx|radeon rx [678]|apple m[1-4]|geforce gtx 108|gtx 166/i.test(gpu);
+  if (isSmall || budgetGpu || (isMobileUA && (lowCores || lowMem))) return 'low';
+  if (flagshipGpu && !isMobileUA) return 'ultra';
   if (isMobileUA || lowCores || lowMem) return 'balanced';
   return 'ultra';
+}
+
+function computeUtcSunLocalDir(out) {
+  const now = new Date();
+  const start = Date.UTC(now.getUTCFullYear(), 0, 0);
+  const doy = Math.floor((now.getTime() - start) / 86400000);
+  const utcHours = now.getUTCHours() + now.getUTCMinutes() / 60 + now.getUTCSeconds() / 3600;
+  const subsolarLat = -23.44 * Math.cos(((2 * Math.PI) / 365) * (doy + 10));
+  const subsolarLng = (((12 - utcHours) * 15) + 540) % 360 - 180;
+  const phi = (90 - subsolarLat) * (Math.PI / 180);
+  const theta = (subsolarLng + 180) * (Math.PI / 180);
+  out.set(
+    -Math.sin(phi) * Math.cos(theta),
+    Math.cos(phi),
+    Math.sin(phi) * Math.sin(theta)
+  ).normalize();
+  return out;
 }
 
 export class PlanetScene {
@@ -63,6 +90,13 @@ export class PlanetScene {
 
     this.camera = new THREE.PerspectiveCamera(38, this.width / this.height, 0.1, 140);
     this.baseSunDir = new THREE.Vector3(4.6, 1.4, 2.35).normalize();
+    this._sunLocal = new THREE.Vector3();
+    this._sunWorld = new THREE.Vector3();
+    computeUtcSunLocalDir(this._sunLocal);
+    this.lightingMode = 'live'; // 'live' | 'day' | 'night'
+    this.dayBoost = 0;
+    this.nightBoost = 0;
+    this._lastUtcCheck = 0;
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -77,10 +111,10 @@ export class PlanetScene {
     this.renderer.info.autoReset = false;
     container.appendChild(this.renderer.domElement);
 
-    this.quality = detectQualityTier();
+    this.quality = detectQualityTier(this.renderer.getContext());
     this.pixelRatio = 1;
     this.useComposer = false;
-    this.maxAnisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    this.maxAnisotropy = this.renderer.capabilities.getMaxAnisotropy();
     this.placeholderTex = createPlaceholderTexture();
     this.loader = new THREE.TextureLoader();
     this.loadedTextures = [];
@@ -279,6 +313,13 @@ export class PlanetScene {
       uCloudAlpha: { value: 1 },
       uCloudOffset: { value: 0 },
       uCloseZoom: { value: 0 },
+      uDayBoost: { value: 0 },
+      uNightBoost: { value: 0 },
+      uEmpWave: { value: 0 },
+      uEmpBlackout: { value: 0 },
+      uSolarFlare: { value: 0 },
+      uMagReversal: { value: 0 },
+      uChaosLevel: { value: 0 },
       uImpactCoords: { value: Array.from({ length: 12 }, () => new THREE.Vector4(0, 1, 0, 0)) }
     };
     this.earthMesh = new THREE.Mesh(
@@ -299,7 +340,9 @@ export class PlanetScene {
       uSunDir: { value: this.baseSunDir.clone() },
       uCloudAlpha: { value: 1 },
       uAtmosphere: { value: 1 },
-      uTime: { value: 0 }
+      uTime: { value: 0 },
+      uDayBoost: { value: 0 },
+      uNightBoost: { value: 0 }
     };
     this.cloudMesh = new THREE.Mesh(
       cloudGeo,
@@ -342,7 +385,9 @@ export class PlanetScene {
       uIsMars: { value: 0 },
       uDesert: { value: 0 },
       uOxygenCollapse: { value: 0 },
-      uMagnetoMissing: { value: 0 }
+      uMagnetoMissing: { value: 0 },
+      uDayBoost: { value: 0 },
+      uNightBoost: { value: 0 }
     };
     this.atmoMesh = new THREE.Mesh(
       atmoGeo,
@@ -368,7 +413,9 @@ export class PlanetScene {
     const geo = new THREE.SphereGeometry(0.17, 48, 48);
     this.moonUniforms = {
       uMoonMap: { value: this.placeholderTex },
+      uMoonBump: { value: this.placeholderTex },
       uHasMoonMap: { value: 0 },
+      uHasMoonBump: { value: 0 },
       uSunDir: { value: this.baseSunDir.clone() },
       uFracture: { value: 0 }
     };
@@ -448,6 +495,10 @@ export class PlanetScene {
     this._loadTex('./textures/moon_map.jpg', true, (t) => {
       this.moonUniforms.uMoonMap.value = t;
       this.moonUniforms.uHasMoonMap.value = 1;
+    });
+    this._loadTex('./textures/moon_bump.jpg', false, (t) => {
+      this.moonUniforms.uMoonBump.value = t;
+      this.moonUniforms.uHasMoonBump.value = 1;
     });
   }
 
@@ -651,6 +702,13 @@ export class PlanetScene {
     }
   }
 
+  setLightingMode(mode) {
+    if (mode === 'live' || mode === 'day' || mode === 'night') {
+      this.lightingMode = mode;
+      if (mode === 'live') computeUtcSunLocalDir(this._sunLocal);
+    }
+  }
+
   getPerfReport() {
     const info = this.renderer.info;
     return {
@@ -659,12 +717,25 @@ export class PlanetScene {
       geometries: info.memory.geometries,
       textures: info.memory.textures,
       quality: this.quality,
-      pixelRatio: this.pixelRatio
+      pixelRatio: this.pixelRatio,
+      maxAnisotropy: this.maxAnisotropy,
+      lightingMode: this.lightingMode
     };
   }
 
   update(snapshot, dt) {
     const { planet, smooth, pulses, simTime } = snapshot;
+
+    // Refresh real UTC subsolar point once every 30s
+    if (this.lightingMode === 'live' && simTime - this._lastUtcCheck > 30) {
+      this._lastUtcCheck = simTime;
+      computeUtcSunLocalDir(this._sunLocal);
+    }
+    const dayTgt = this.lightingMode === 'day' ? 1 : 0;
+    const nightTgt = this.lightingMode === 'night' ? 1 : 0;
+    const lk = 1 - Math.exp(-3.6 * dt);
+    this.dayBoost = THREE.MathUtils.lerp(this.dayBoost, dayTgt, lk);
+    this.nightBoost = THREE.MathUtils.lerp(this.nightBoost, nightTgt, lk);
 
     const isMarsTarget = planet === 'mars' ? 1 : 0;
     this.planetMix = THREE.MathUtils.lerp(this.planetMix, isMarsTarget, 1 - Math.exp(-3.6 * dt));
@@ -683,9 +754,18 @@ export class PlanetScene {
       this.moonAngle += dt * 0.1;
     }
     this.planetSpinGroup.rotation.y = this.earthSpin;
+    this.planetSpinGroup.updateMatrixWorld();
     this.cloudMesh.rotation.y += dt * (this.autoRotate ? 0.012 : 0.0);
     this.planetTiltGroup.rotation.z = THREE.MathUtils.degToRad(23.4 + Math.sin(simTime * 1.9) * smooth.moonMissing * 24.0);
     this._updateMoonPos(this.moonAngle);
+
+    // Real-time UTC sun vector transformed into current world frame (0 allocations!)
+    this._sunWorld.copy(this._sunLocal).transformDirection(this.planetSpinGroup.matrixWorld).normalize();
+    this.earthUniforms.uSunDir.value.copy(this._sunWorld);
+    this.cloudUniforms.uSunDir.value.copy(this._sunWorld);
+    this.atmoUniforms.uSunDir.value.copy(this._sunWorld);
+    this.moonUniforms.uSunDir.value.copy(this._sunWorld);
+    this.marsUniforms.uSunDir.value.copy(this._sunWorld);
 
     // Earth uniforms
     this.earthUniforms.uTime.value = simTime;
@@ -704,6 +784,13 @@ export class PlanetScene {
     this.earthUniforms.uIceAge.value = smooth.iceAge || 0;
     this.earthUniforms.uOxygenCollapse.value = smooth.oxygenCollapse || 0;
     this.earthUniforms.uImpactFlash.value = pulses.impactFlash || 0;
+    this.earthUniforms.uDayBoost.value = this.dayBoost;
+    this.earthUniforms.uNightBoost.value = this.nightBoost;
+    this.earthUniforms.uEmpWave.value = smooth.empWave || 0;
+    this.earthUniforms.uEmpBlackout.value = smooth.empBlackout || 0;
+    this.earthUniforms.uSolarFlare.value = smooth.solarFlare || 0;
+    this.earthUniforms.uMagReversal.value = smooth.magReversal || 0;
+    this.earthUniforms.uChaosLevel.value = smooth.chaosLevel || 0;
     const cloudAlpha = smooth.clouds * (1.0 - smooth.oceanDrain * 0.65);
     this.earthUniforms.uCloudAlpha.value = cloudAlpha;
     this.earthUniforms.uCloudOffset.value = this.cloudMesh.rotation.y / (Math.PI * 2);
@@ -713,6 +800,8 @@ export class PlanetScene {
     this.cloudUniforms.uCloudAlpha.value = cloudAlpha;
     this.cloudUniforms.uAtmosphere.value = smooth.atmosphere;
     this.cloudUniforms.uTime.value = simTime;
+    this.cloudUniforms.uDayBoost.value = this.dayBoost;
+    this.cloudUniforms.uNightBoost.value = this.nightBoost;
     this.marsUniforms.uMarsCities.value = smooth.marsCities;
 
     // Atmosphere (Earth blue <-> Mars amber, Oxygen haze, Solar/Reversal aurora)
@@ -721,6 +810,8 @@ export class PlanetScene {
     this.atmoUniforms.uDesert.value = smooth.desert;
     this.atmoUniforms.uOxygenCollapse.value = smooth.oxygenCollapse || 0;
     this.atmoUniforms.uMagnetoMissing.value = smooth.magnetoMissing || 0;
+    this.atmoUniforms.uDayBoost.value = this.dayBoost;
+    this.atmoUniforms.uNightBoost.value = this.nightBoost;
 
     this.moonUniforms.uFracture.value = smooth.moonMissing;
     this.starUniforms.uTime.value = simTime;

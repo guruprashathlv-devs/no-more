@@ -161,6 +161,13 @@ uniform float uImpactFlash;
 uniform float uCloudAlpha;
 uniform float uCloudOffset;
 uniform float uCloseZoom;
+uniform float uDayBoost;
+uniform float uNightBoost;
+uniform float uEmpWave;
+uniform float uEmpBlackout;
+uniform float uSolarFlare;
+uniform float uMagReversal;
+uniform float uChaosLevel;
 uniform vec4 uImpactCoords[12];
 
 varying vec2 vUv;
@@ -279,34 +286,43 @@ void main() {
     cloudShadow = 1.0 - smoothstep(0.28, 0.85, cDens) * 0.28 * uCloudAlpha * uAtmosphere;
   }
 
-  // Crisp directional sunlight, true pitch-black night hemisphere
+  // Crisp directional sunlight + smooth LIVE / DAY / NIGHT toggle modes
   float dimVolcano = mix(1.0, 0.56, uSupervolcano);
   vec3 sunColor = vec3(1.0, 0.975, 0.935) * 1.46 * dimVolcano;
-  vec3 lit = albedo * (0.004 + sunColor * litAmt * cloudShadow);
+  float effectiveLit = mix(litAmt, clamp(0.76 + max(0.0, NdotL) * 0.34, 0.0, 1.0), uDayBoost);
+  effectiveLit *= (1.0 - uNightBoost * 0.96);
+  float baseAmb = mix(mix(0.004, 0.14, uDayBoost), 0.034, uNightBoost);
+  vec3 lit = albedo * (baseAmb + sunColor * effectiveLit * cloudShadow);
 
-  // Delicate amber dusk kiss along terminator
-  float twilight = exp(-pow((macroDotL + 0.01) / 0.052, 2.0)) * uAtmosphere;
+  // Delicate amber dusk kiss along terminator (fades in pure DAY/NIGHT modes)
+  float liveWeight = clamp(1.0 - max(uDayBoost, uNightBoost), 0.0, 1.0);
+  float twilight = exp(-pow((macroDotL + 0.01) / 0.052, 2.0)) * uAtmosphere * liveWeight;
   lit += albedo * vec3(0.85, 0.38, 0.12) * twilight * 0.14;
 
-  // Masked Ocean Specular Glint
-  if (drainMask > 0.01 && macroDotL > -0.04) {
+  // Masked Ocean Specular Glint (zero plastic sheen on continents)
+  if (drainMask > 0.01 && (macroDotL > -0.04 || uDayBoost > 0.1) && uNightBoost < 0.85) {
     float specBroad = pow(max(dot(macroN, H), 0.0), 28.0) * 0.22;
-    float specTight = pow(max(dot(macroN, H), 0.0), 220.0) * 1.35;
-    lit += vec3(1.0, 0.96, 0.90) * (specBroad + specTight) * drainMask * smoothstep(-0.04, 0.22, macroDotL);
+    float specTight = pow(max(dot(macroN, H), 0.0), 220.0) * 1.45;
+    float specSunVis = max(smoothstep(-0.04, 0.22, macroDotL), uDayBoost * 0.65) * (1.0 - uNightBoost);
+    lit += vec3(1.0, 0.96, 0.90) * (specBroad + specTight) * drainMask * specSunVis;
   }
 
-  // MEGATSUNAMI: expanding ocean ripple ring from Atlantic impact point
+  // MEGATSUNAMI: multi-ring concentric ocean wave crests propagating outward
   if (uMegatsunami > 0.02 && drainMask > 0.05) {
     float d = length(n - normalize(vec3(0.82, 0.28, 0.5)));
-    float wavePos = fract(uTime * 0.28) * 2.4;
-    float ring = exp(-pow((d - wavePos) / 0.06, 2.0)) * (1.0 - wavePos / 2.5);
-    lit += vec3(0.32, 0.72, 1.0) * ring * drainMask * uMegatsunami * 1.4;
+    float rings = 0.0;
+    for (int r = 0; r < 3; r++) {
+      float wavePos = fract(uTime * 0.24 - float(r) * 0.28) * 2.5;
+      rings += exp(-pow((d - wavePos) / 0.042, 2.0)) * (1.0 - wavePos / 2.6) * (1.0 - float(r) * 0.22);
+    }
+    lit += vec3(0.32, 0.78, 1.0) * rings * drainMask * uMegatsunami * 1.55;
   }
 
   // Subtle blue Rayleigh limb scatter across sunlit edge (shifts hazy amber on Oxygen Collapse)
   float limb = pow(max(1.0 - max(dot(macroN, V), 0.0), 0.0), 3.6);
   vec3 scatterCol = mix(vec3(0.18, 0.48, 1.0), vec3(0.92, 0.42, 0.18), clamp(uDesert * 0.65 + uOxygenCollapse * 0.85, 0.0, 1.0));
-  lit += scatterCol * limb * smoothstep(-0.2, 0.42, macroDotL) * uAtmosphere * 0.36;
+  float limbSun = max(smoothstep(-0.2, 0.42, macroDotL), max(uDayBoost * 0.75, uNightBoost * 0.52));
+  lit += scatterCol * limb * limbSun * uAtmosphere * 0.36;
 
   // ROTATION LOCKED: frozen crystalline night vs glowing molten magma day
   vec3 emissive = vec3(0.0);
@@ -319,15 +335,37 @@ void main() {
     emissive += mix(vec3(0.95, 0.16, 0.04), vec3(1.0, 0.78, 0.24), crack) * crack * daySide * uRotationLocked * 1.65;
   }
 
-  // Real golden NASA city lights with subtle twinkling flicker (cascade dark on EMP BLACKOUT)
-  float nightMask = smoothstep(0.04, -0.18, macroDotL);
+  // Real golden NASA city lights with twinkling flicker + EMP sector-by-sector blackout wave + NIGHT mode
+  float nightMask = mix(smoothstep(0.04, -0.18, macroDotL), 1.0, uNightBoost);
+  nightMask *= (1.0 - uDayBoost * 0.96);
+  float empDist = length(n - normalize(vec3(0.25, 0.65, 0.72)));
+  float empAlive = uEmpBlackout > 0.02 ? smoothstep(uEmpWave - 0.12, uEmpWave + 0.08, empDist) : 1.0;
+  if (uEmpBlackout > 0.02 && uEmpWave > 0.01 && uEmpWave < 2.2) {
+    float empRing = exp(-pow((empDist - uEmpWave) / 0.048, 2.0)) * uEmpBlackout;
+    emissive += vec3(0.28, 0.72, 1.0) * empRing * 2.8;
+  }
   if (nightMask > 0.01 && uCityLights > 0.01 && uHasNightMap > 0.5) {
     vec3 rawNight = texture2D(uNightMap, vUv).rgb;
     float nl = dot(rawNight, vec3(0.299, 0.587, 0.114));
-    float cityMask = smoothstep(0.05, 0.38, nl);
+    float cityLo = mix(0.05, 0.022, uNightBoost);
+    float cityMask = smoothstep(cityLo, 0.34, nl);
     float twinkle = 0.88 + 0.12 * sin(uTime * 3.8 + n.x * 165.0 + n.z * 145.0);
     vec3 golden = mix(vec3(1.0, 0.62, 0.20), vec3(1.0, 0.90, 0.64), cityMask);
-    emissive += golden * cityMask * pow(max(nl, 0.0), 0.68) * 2.55 * twinkle * nightMask * uCityLights * (1.0 - waterMask * 0.4);
+    float nightGain = mix(2.55, 4.45, uNightBoost);
+    emissive += golden * cityMask * pow(max(nl, 0.0), 0.62) * nightGain * twinkle * nightMask * max(uCityLights, empAlive * uEmpBlackout) * empAlive * (1.0 - waterMask * 0.4);
+  }
+
+  // Calming golden-emerald harmony pulse when HATRED / JEALOUSY / GREED deleted
+  if (uPeaceGlow > 0.06) {
+    float pulse = 0.5 + 0.5 * sin(uTime * 1.4 - length(n) * 3.0);
+    float veil = smoothstep(0.45, 0.9, fbm(n * 5.0 + vec3(uTime * 0.08)));
+    emissive += vec3(0.32, 0.88, 0.62) * veil * uPeaceGlow * (0.16 + 0.12 * pulse);
+  }
+
+  // High-energy chaotic ember flickers when FEAR / SHAME deleted
+  if (uChaosLevel > 0.06) {
+    float flicker = smoothstep(0.68, 0.92, snoise(n * 14.0 + vec3(uTime * 1.6, -uTime * 1.2, 0.0)));
+    emissive += vec3(1.0, 0.36, 0.14) * flicker * uChaosLevel * 1.15 * (1.0 - waterMask * 0.65);
   }
 
   // ASTEROID IMPACT crater flash & glowing ejecta scar
@@ -357,8 +395,18 @@ void main() {
     }
   }
 
-  // SOLAR FLARE / MAGNETIC REVERSAL / MAGNETIC FIELD deleted: emerald & electric-blue auroras
-  if (uMagnetoMissing > 0.04) {
+  // SOLAR FLARE violet-emerald coronal wave + MAGNETIC REVERSAL shifting non-polar auroras
+  if (uSolarFlare > 0.03) {
+    float sweep = sin(n.y * 8.0 - uTime * 3.4 + n.x * 5.0);
+    float band = smoothstep(0.35, 0.92, abs(sweep));
+    vec3 cmeCol = mix(vec3(0.56, 0.24, 1.0), vec3(0.08, 0.95, 0.66), 0.5 + 0.5 * sin(n.z * 7.0 + uTime * 2.1));
+    emissive += cmeCol * band * uSolarFlare * (0.48 + nightMask * 0.62);
+  }
+  if (uMagReversal > 0.03) {
+    float midLat = exp(-pow((abs(lat) - 0.35) / 0.28, 2.0));
+    float dance = smoothstep(0.22, 0.88, abs(sin(n.x * 16.0 + sin(uTime * 2.4 + n.y * 6.0) * 2.5)));
+    emissive += mix(vec3(0.16, 0.92, 0.68), vec3(0.45, 0.36, 1.0), dance) * midLat * dance * uMagReversal * 0.95;
+  } else if (uMagnetoMissing > 0.04) {
     float ribbon = sin(n.x * 14.0 + uTime * 2.8) * cos(n.z * 11.0 - uTime * 1.9);
     float aurMask = smoothstep(0.2, 0.85, abs(ribbon)) * smoothstep(-0.2, 0.6, lat + uMagnetoMissing * 0.35);
     vec3 aurCol = mix(vec3(0.06, 0.92, 0.58), vec3(0.18, 0.50, 1.0), 0.5 + 0.5 * sin(n.y * 8.0 + uTime * 2.2));
@@ -501,6 +549,8 @@ uniform vec3 uSunDir;
 uniform float uCloudAlpha;
 uniform float uAtmosphere;
 uniform float uTime;
+uniform float uDayBoost;
+uniform float uNightBoost;
 
 varying vec2 vUv;
 varying vec3 vWorldPos;
@@ -512,15 +562,15 @@ void main() {
   vec2 driftUv = vec2(fract(vUv.x + uTime * 0.0042), clamp(vUv.y + sin(vUv.x * 12.56 + uTime * 0.18) * 0.008, 0.0, 1.0));
   float raw2 = uHasCloudMap > 0.5 ? texture2D(uCloudMap, driftUv).r : 0.0;
   float blended = mix(raw1, raw2, 0.34);
-  float alpha = pow(max(blended, 0.0), 1.32) * uCloudAlpha * uAtmosphere * 0.90;
+  float alpha = pow(max(blended, 0.0), 1.32) * uCloudAlpha * uAtmosphere * mix(0.90, 0.42, uNightBoost);
   if (alpha < 0.015) discard;
 
   vec3 N = normalize(vWorldNormal);
   vec3 L = normalize(uSunDir);
   vec3 V = normalize(cameraPosition - vWorldPos);
   float NdotL = dot(N, L);
-  float sunLight = smoothstep(-0.16, 0.24, NdotL);
-  float silverLine = pow(max(dot(-V, L), 0.0), 5.0) * pow(max(1.0 - max(dot(N, V), 0.0), 0.0), 1.8);
+  float sunLight = mix(smoothstep(-0.16, 0.24, NdotL), 0.96, uDayBoost) * (1.0 - uNightBoost * 0.95);
+  float silverLine = pow(max(dot(-V, L), 0.0), 5.0) * pow(max(1.0 - max(dot(N, V), 0.0), 0.0), 1.8) * (1.0 - uNightBoost);
 
   vec3 col = mix(vec3(0.008, 0.012, 0.022), vec3(0.95, 0.97, 1.0), sunLight);
   col += vec3(1.0, 0.96, 0.90) * silverLine * 1.15;
@@ -547,6 +597,8 @@ uniform float uIsMars;
 uniform float uDesert;
 uniform float uOxygenCollapse;
 uniform float uMagnetoMissing;
+uniform float uDayBoost;
+uniform float uNightBoost;
 
 varying vec3 vWorldNormal;
 varying vec3 vWorldPos;
@@ -556,14 +608,14 @@ void main() {
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 L = normalize(uSunDir);
 
-  // Seamless inward-peaking BackSide glow (zero detached outer bubble ring!)
+  // Thin crisp Rayleigh inward-peaking halo (no muddy outer bubble)
   float viewDot = max(dot(-N, V), 0.0);
-  float glow = pow(clamp(viewDot * 1.45 - 0.08, 0.0, 1.0), 4.2);
+  float glow = pow(clamp(viewDot * 1.48 - 0.10, 0.0, 1.0), 4.6);
   float sunDot = dot(N, L);
-  float dayMix = smoothstep(-0.18, 0.36, sunDot);
-  float duskMix = exp(-pow((sunDot + 0.02) / 0.22, 2.0));
+  float dayMix = max(smoothstep(-0.18, 0.36, sunDot), uDayBoost * 0.92) * (1.0 - uNightBoost * 0.72);
+  float duskMix = exp(-pow((sunDot + 0.02) / 0.22, 2.0)) * clamp(1.0 - max(uDayBoost, uNightBoost), 0.0, 1.0);
 
-  vec3 earthCol = mix(vec3(0.02, 0.04, 0.12), vec3(0.16, 0.46, 1.00), dayMix);
+  vec3 earthCol = mix(vec3(0.02, 0.04, 0.14), vec3(0.16, 0.48, 1.00), dayMix);
   earthCol = mix(earthCol, vec3(0.72, 0.36, 0.12), duskMix * 0.78);
   earthCol = mix(earthCol, vec3(0.86, 0.56, 0.32), clamp(uDesert * 0.48 + uOxygenCollapse * 0.75, 0.0, 1.0) * dayMix);
   earthCol = mix(earthCol, vec3(0.08, 0.88, 0.62), clamp(uMagnetoMissing, 0.0, 1.0) * 0.42);
@@ -573,7 +625,7 @@ void main() {
 
   vec3 col = mix(earthCol, marsCol, uIsMars);
   float strength = mix(uAtmosphere, 0.72, uIsMars);
-  float intensity = glow * (0.26 + 0.98 * max(dayMix, duskMix * 0.6)) * strength;
+  float intensity = glow * (0.24 + 0.98 * max(dayMix, duskMix * 0.6)) * strength;
 
   gl_FragColor = vec4(col * intensity * 1.55, clamp(intensity, 0.0, 1.0));
 }
@@ -584,14 +636,22 @@ varying vec2 vUv;
 varying vec3 vObjPos;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
+varying vec3 vWorldTangent;
+varying vec3 vWorldBitangent;
 
 void main() {
   vUv = uv;
   vec3 n = normalize(position);
   vObjPos = n;
+  vec3 rawTan = cross(vec3(0.0, 1.0, 0.0), n);
+  vec3 tangent = length(rawTan) > 0.001 ? normalize(rawTan) : vec3(1.0, 0.0, 0.0);
+  vec3 bitangent = normalize(cross(n, tangent));
+  mat3 m3 = mat3(modelMatrix);
   vec4 wp = modelMatrix * vec4(position, 1.0);
   vWorldPos = wp.xyz;
-  vWorldNormal = normalize(mat3(modelMatrix) * n);
+  vWorldNormal = normalize(m3 * n);
+  vWorldTangent = normalize(m3 * tangent);
+  vWorldBitangent = normalize(m3 * bitangent);
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
@@ -600,7 +660,9 @@ export const MOON_FRAGMENT = /* glsl */ `
 ${NOISE_GLSL}
 
 uniform sampler2D uMoonMap;
+uniform sampler2D uMoonBump;
 uniform float uHasMoonMap;
+uniform float uHasMoonBump;
 uniform vec3 uSunDir;
 uniform float uFracture;
 
@@ -608,16 +670,24 @@ varying vec2 vUv;
 varying vec3 vObjPos;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
+varying vec3 vWorldTangent;
+varying vec3 vWorldBitangent;
 
 void main() {
   vec3 n = normalize(vObjPos);
   vec3 N = normalize(vWorldNormal);
+  if (uHasMoonBump > 0.5) {
+    float hC = texture2D(uMoonBump, vUv).r;
+    float hX = texture2D(uMoonBump, vUv + vec2(0.0016, 0.0)).r;
+    float hY = texture2D(uMoonBump, vUv + vec2(0.0, 0.0032)).r;
+    N = normalize(N + vWorldTangent * (hC - hX) * 6.5 + vWorldBitangent * (hC - hY) * 6.5);
+  }
   vec3 L = normalize(uSunDir);
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 albedo = uHasMoonMap > 0.5 ? texture2D(uMoonMap, vUv).rgb : vec3(0.55);
   float ndl = max(dot(N, L), 0.0);
-  float rim = pow(max(1.0 - max(dot(N, V), 0.0), 0.0), 3.6);
-  vec3 col = albedo * (0.01 + ndl * 1.25) + vec3(0.28, 0.48, 0.88) * rim * 0.14;
+  float rim = pow(max(1.0 - max(dot(normalize(vWorldNormal), V), 0.0), 0.0), 4.0);
+  vec3 col = albedo * (0.015 + ndl * 1.42) + vec3(0.28, 0.48, 0.88) * rim * 0.12;
   float crack = smoothstep(0.65, 0.92, ridged(n * 5.2)) * uFracture;
   col += vec3(0.98, 0.68, 0.22) * crack * 2.6;
   gl_FragColor = vec4(col, 1.0 - smoothstep(0.45, 0.98, uFracture));

@@ -35,6 +35,11 @@
             <button id="btn-planet-earth" class="planet-btn is-active" type="button">EARTH</button>
             <button id="btn-planet-mars" class="planet-btn" type="button">MARS</button>
           </div>
+          <div class="light-switch" role="group" aria-label="Lighting mode">
+            <button class="light-btn is-active" data-light="live" type="button" title="Real-time UTC sunlight">LIVE</button>
+            <button class="light-btn" data-light="day" type="button" title="Full global daylight">DAY</button>
+            <button class="light-btn" data-light="night" type="button" title="Global night city lights">NIGHT</button>
+          </div>
           <button id="btn-spin-toggle" class="icon-btn" type="button" aria-label="Pause auto-rotation" aria-pressed="true" title="Spin / Pause (Space)">
             <svg id="icon-spin-pause" viewBox="0 0 24 24" width="13" height="13" fill="currentColor">
               <rect x="6" y="4" width="4" height="16" rx="1"></rect>
@@ -87,14 +92,32 @@
         <span>Layers</span>
       </button>
 
-      <!-- Centered Editorial Time-Lapse Readout + Planetary Health Bar -->
-      <section class="hero-readout" aria-live="polite">
-        <div id="combo-badge" class="combo-badge is-hidden">COMBO</div>
-        <div id="time-label" class="time-label-serif">PRESENT DAY</div>
-        <div class="health-wrap" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="health-bar-wrap">
-          <div id="health-bar" class="health-fill"></div>
+      <!-- Centered Editorial Time-Lapse Readout + Collapsible Slider-Only Mode + Info Capsule -->
+      <section id="hero-readout" class="hero-readout" aria-live="polite">
+        <div id="info-popover" class="info-popover is-hidden" role="tooltip">
+          <div id="info-popover-title" class="info-popover-title">OCEANS</div>
+          <p id="info-popover-body" class="info-popover-body"></p>
         </div>
-        <p id="headline-text" class="headline-sub">Toggle any layer or scroll into any city.</p>
+
+        <button id="btn-expand-hero" class="expand-hero-pill is-hidden" type="button">Show Info</button>
+
+        <div class="hero-copy-block">
+          <div id="combo-badge" class="combo-badge is-hidden">COMBO</div>
+          <div class="time-label-row">
+            <div id="time-label" class="time-label-serif">PRESENT DAY</div>
+            <button id="btn-collapse-hero" class="hero-collapse-btn" type="button" aria-label="Hide title text for slider-only mode" title="Hide text (Slider-only)">×</button>
+          </div>
+          <div class="health-wrap" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="health-bar-wrap">
+            <div id="health-bar" class="health-fill"></div>
+          </div>
+          <div class="headline-row">
+            <p id="headline-text" class="headline-sub">Toggle any layer or scroll into any city.</p>
+            <button id="btn-layer-info" class="info-capsule-btn" type="button" aria-expanded="false" aria-controls="info-popover" title="What happens?">
+              <span id="info-capsule-label">OCEANS</span>
+              <span class="info-capsule-i" aria-hidden="true">i</span>
+            </button>
+          </div>
+        </div>
 
         <div class="timeline-wrap">
           <input
@@ -109,7 +132,7 @@
           />
         </div>
 
-        <div class="preset-row" role="group" aria-label="Scenario presets">
+        <div class="preset-row hero-copy-block" role="group" aria-label="Scenario presets">
           <button class="preset-chip" data-preset="delete-love" type="button">Delete Love</button>
           <button class="preset-chip" data-preset="drain-oceans" type="button">Drain the Oceans</button>
           <button class="preset-chip" data-preset="go-mars" type="button">Go Multi-Planetary</button>

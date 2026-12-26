@@ -9,7 +9,7 @@
  * - Throttled ~10 Hz dirty-checked HUD updates
  */
 
-import { EXPLORER_CITIES, LAYER_GROUPS, RealitySim } from './sim.js';
+import { EXPLORER_CITIES, LAYER_GROUPS, RealitySim, getLayerInfo } from './sim.js';
 import { PlanetScene } from './scene.js';
 import { AudioEngine } from './audio.js';
 import { SeamlessZoomPipeline } from './zoomPipeline.js';
@@ -38,6 +38,15 @@ const btnMute = el('btn-mute');
 const iconSoundOn = el('icon-sound-on');
 const iconSoundOff = el('icon-sound-off');
 const btnRestore = el('btn-restore');
+
+const heroReadout = el('hero-readout');
+const btnCollapseHero = el('btn-collapse-hero');
+const btnExpandHero = el('btn-expand-hero');
+const infoPopover = el('info-popover');
+const infoPopoverTitle = el('info-popover-title');
+const infoPopoverBody = el('info-popover-body');
+const btnLayerInfo = el('btn-layer-info');
+const infoCapsuleLabel = el('info-capsule-label');
 
 const timeLabelEl = el('time-label');
 const headlineEl = el('headline-text');
@@ -219,6 +228,11 @@ function syncHeaderAndFx() {
     const activeVal = sel.visible ? sel.opacity : 0;
     fxSlider.value = String(activeVal);
     fxVal.textContent = `${Math.round(activeVal * 100)}%`;
+    infoCapsuleLabel.textContent = sel.label;
+    infoPopoverTitle.textContent = sel.isDisaster
+      ? `${sel.label} · ${sel.visible ? 'ACTIVE' : 'OFF'}`
+      : `${sel.label} · ${sel.visible ? 'PRESENT' : 'DELETED'}`;
+    infoPopoverBody.textContent = getLayerInfo(sel);
   }
 }
 
@@ -418,11 +432,54 @@ btnUndo.addEventListener('click', () => { audio.unlock(); sim.undo(); });
 btnZoomIn.addEventListener('click', () => scene.zoomStep(-0.55));
 btnZoomOut.addEventListener('click', () => scene.zoomStep(0.55));
 
-// Keyboard shortcuts (Space = spin/pause, Ctrl+Z = undo, R = restore, M = mute, Esc = return to sky)
+// V6: LIVE / DAY / NIGHT real-time UTC lighting toggle
+document.querySelectorAll('.light-btn[data-light]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.light-btn[data-light]').forEach((b) => b.classList.remove('is-active'));
+    btn.classList.add('is-active');
+    scene.setLightingMode(btn.dataset.light);
+  });
+});
+
+// V6: Collapsible PRESENT DAY text (Slider-Only Mode)
+function closeInfoPopover() {
+  infoPopover.classList.add('is-hidden');
+  btnLayerInfo.setAttribute('aria-expanded', 'false');
+}
+
+btnCollapseHero.addEventListener('click', () => {
+  closeInfoPopover();
+  heroReadout.classList.add('is-collapsed');
+  btnExpandHero.classList.remove('is-hidden');
+});
+btnExpandHero.addEventListener('click', () => {
+  heroReadout.classList.remove('is-collapsed');
+  btnExpandHero.classList.add('is-hidden');
+});
+
+// V6: Interactive (i) Layer Consequence Info Capsule
+btnLayerInfo.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const willOpen = infoPopover.classList.contains('is-hidden');
+  infoPopover.classList.toggle('is-hidden', !willOpen);
+  btnLayerInfo.setAttribute('aria-expanded', String(willOpen));
+});
+infoPopover.addEventListener('click', (e) => e.stopPropagation());
+document.addEventListener('click', () => {
+  if (!infoPopover.classList.contains('is-hidden')) closeInfoPopover();
+});
+
+// Keyboard shortcuts (Space = spin/pause, Ctrl+Z = undo, R = restore, M = mute, Esc = close popover / return to sky)
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && stageState.stage >= 2) {
-    scene.returnToOrbit();
-    return;
+  if (e.key === 'Escape') {
+    if (!infoPopover.classList.contains('is-hidden')) {
+      closeInfoPopover();
+      return;
+    }
+    if (stageState.stage >= 2) {
+      scene.returnToOrbit();
+      return;
+    }
   }
   if (e.target.tagName === 'INPUT') return;
   if (e.code === 'Space') {
