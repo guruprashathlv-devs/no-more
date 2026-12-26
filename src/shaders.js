@@ -608,14 +608,14 @@ void main() {
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 L = normalize(uSunDir);
 
-  // Thin crisp Rayleigh inward-peaking halo (no muddy outer bubble)
+  // Razor-thin Rayleigh + Mie electric-cyan/blue limb glow (zero muddy outer ring)
   float viewDot = max(dot(-N, V), 0.0);
-  float glow = pow(clamp(viewDot * 1.48 - 0.10, 0.0, 1.0), 4.6);
+  float glow = pow(clamp(viewDot * 1.5 - 0.12, 0.0, 1.0), 5.0);
   float sunDot = dot(N, L);
-  float dayMix = max(smoothstep(-0.18, 0.36, sunDot), uDayBoost * 0.92) * (1.0 - uNightBoost * 0.72);
+  float dayMix = max(smoothstep(-0.18, 0.36, sunDot), uDayBoost * 0.92) * (1.0 - uNightBoost * 0.52);
   float duskMix = exp(-pow((sunDot + 0.02) / 0.22, 2.0)) * clamp(1.0 - max(uDayBoost, uNightBoost), 0.0, 1.0);
 
-  vec3 earthCol = mix(vec3(0.02, 0.04, 0.14), vec3(0.16, 0.48, 1.00), dayMix);
+  vec3 earthCol = mix(vec3(0.02, 0.06, 0.18), vec3(0.16, 0.58, 1.00), dayMix);
   earthCol = mix(earthCol, vec3(0.72, 0.36, 0.12), duskMix * 0.78);
   earthCol = mix(earthCol, vec3(0.86, 0.56, 0.32), clamp(uDesert * 0.48 + uOxygenCollapse * 0.75, 0.0, 1.0) * dayMix);
   earthCol = mix(earthCol, vec3(0.08, 0.88, 0.62), clamp(uMagnetoMissing, 0.0, 1.0) * 0.42);

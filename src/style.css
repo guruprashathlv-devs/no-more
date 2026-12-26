@@ -77,7 +77,7 @@ body {
   top: 0;
   left: 0;
   right: 0;
-  z-index: 15;
+  z-index: 35;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1465,11 +1465,11 @@ body.is-stage-surface .hero-readout {
     order: 4;
   }
 
-  #btn-restore {
+  .place-search-form {
     order: 5;
   }
 
-  .place-search-form {
+  #btn-restore {
     order: 6;
   }
 
@@ -1491,5 +1491,221 @@ body.is-stage-surface .hero-readout {
     max-width: none;
   }
 }
+
+/* ==================== V7: ROCKET INFO, TICK SLIDER, PERF/FPS POPOVER & CROSS-DEVICE POLISH ==================== */
+.health-wrap {
+  box-shadow: 0 0 12px rgba(37, 99, 235, 0.55);
+}
+
+.health-fill {
+  background: #2563eb;
+  box-shadow: 0 0 10px rgba(37, 99, 235, 0.85);
+}
+
+.info-capsule-btn {
+  border-color: rgba(37, 99, 235, 0.55);
+  background: rgba(12, 20, 38, 0.82);
+  color: #dbeafe;
+  padding: 0 0.62rem;
+  height: 24px;
+  gap: 0.34rem;
+  box-shadow: 0 0 16px rgba(37, 99, 235, 0.28);
+}
+
+.info-capsule-btn:hover,
+.info-capsule-btn[aria-expanded='true'] {
+  background: rgba(37, 99, 235, 0.34);
+  border-color: rgba(96, 165, 250, 0.9);
+  color: #ffffff;
+  box-shadow: 0 0 22px rgba(37, 99, 235, 0.52);
+}
+
+.rocket-ico {
+  flex: 0 0 auto;
+  color: #93c5fd;
+}
+
+.timeline-wrap {
+  position: relative;
+  padding: 0.45rem 0 0.25rem;
+}
+
+.timeline-ticks {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.timeline-ticks span {
+  width: 1px;
+  height: 7px;
+  background: rgba(255, 255, 255, 0.26);
+  border-radius: 1px;
+}
+
+.timeline-ticks span:nth-child(5n + 1) {
+  height: 11px;
+  background: rgba(255, 255, 255, 0.48);
+}
+
+.timeline-slider {
+  position: relative;
+  z-index: 1;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.tool-btn.is-active {
+  background: rgba(37, 99, 235, 0.38);
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(37, 99, 235, 0.45);
+}
+
+/* Performance / FPS Settings Popover */
+.quality-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.perf-popover {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  z-index: 40;
+  width: 238px;
+  padding: 0.8rem 0.85rem;
+  border-radius: 14px;
+  border: 1px solid var(--panel-border-strong);
+  background: rgba(10, 14, 22, 0.94);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow: 0 20px 52px rgba(0, 0, 0, 0.62);
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.perf-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.perf-label {
+  font-family: var(--font-mono);
+  font-size: 0.54rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--text-muted);
+}
+
+.perf-seg {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.perf-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.54rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  padding: 0.3rem 0.2rem;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.perf-btn.is-active {
+  background: rgba(37, 99, 235, 0.42);
+  color: #eff6ff;
+}
+
+.perf-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.48rem;
+  font-size: 0.68rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding-top: 0.2rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.perf-toggle input {
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+
+.fps-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 0.68rem;
+  border-radius: 999px;
+  border: 1px solid rgba(37, 99, 235, 0.4);
+  background: rgba(10, 14, 22, 0.78);
+  color: #93c5fd;
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+/* Laptop (1024–1279px) slightly slimmer Layers drawer */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .layers-panel {
+    width: 256px;
+  }
+
+  .hero-readout,
+  .editor-pill {
+    transform: translateX(calc(-50% - 128px));
+  }
+}
+
+/* Mobile (< 768px) horizontally scrollable scenario chips & 44px touch targets */
+@media (max-width: 767px) {
+  .preset-row.hero-copy-block {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    max-width: calc(100vw - 1.5rem);
+    padding: 0 0.25rem;
+    scrollbar-width: none;
+  }
+
+  .preset-row.hero-copy-block::-webkit-scrollbar {
+    display: none;
+  }
+
+  .preset-chip {
+    flex: 0 0 auto;
+    min-height: 32px;
+  }
+
+  .quality-wrap,
+  .fps-badge {
+    display: none;
+  }
+}
+
 
 

@@ -1,16 +1,16 @@
 /**
- * NO MORE v4 — Entry Point
+ * NO MORE v7 — Entry Point
  * - Unified Seamless 3-Stage Zoom (Orbit -> 3D Tiles/MapLibre -> Inline Street View)
- * - Auto-Rotate Play/Pause (button + Space shortcut; drag pauses cleanly)
- * - Closeable × Layers Panel (minimized bottom pill on mobile < 768px)
- * - Reordered Layers: PHYSICAL REALITY -> DISASTERS -> CONCEPTS -> PEOPLE
- * - Quick Place Search Bar (built-in 10 cities + coords + Google Geocoder / Nominatim)
- * - Pauses Three.js orbital GPU rendering when Stage 2 or 3 fully covers the viewport
- * - Throttled ~10 Hz dirty-checked HUD updates
+ * - Auto-Rotate Play/Pause (button + Space; drag pauses cleanly)
+ * - LIVE / DAY / NIGHT real-time UTC lighting toggle
+ * - Collapsible PRESENT DAY text (Slider-Only mode) + Glowing Rocket Info Capsule
+ * - Performance Popover: AUTO / LOW / BALANCED / ULTRA + 30 / 60 / MAX FPS cap + Live FPS badge
+ * - Closeable × Layers Panel (defaults closed < 1024px)
+ * - Throttled ~10 Hz dirty-checked HUD updates & pause on hidden tab / opaque Stage 2–3
  */
 
 import { EXPLORER_CITIES, LAYER_GROUPS, RealitySim, getLayerInfo } from './sim.js';
-import { PlanetScene } from './scene.js';
+import { PlanetScene, detectQualityTier } from './scene.js';
 import { AudioEngine } from './audio.js';
 import { SeamlessZoomPipeline } from './zoomPipeline.js';
 
@@ -31,8 +31,13 @@ const altBadge = el('alt-badge');
 const btnBackToSky = el('btn-back-to-sky');
 const searchForm = el('place-search-form');
 const searchInput = el('place-search-input');
+
 const btnQuality = el('btn-quality');
 const qualityLabel = el('quality-label');
+const perfPopover = el('perf-popover');
+const chkFpsCounter = el('chk-fps-counter');
+const fpsBadge = el('fps-badge');
+
 const btnSnapshot = el('btn-snapshot');
 const btnMute = el('btn-mute');
 const iconSoundOn = el('icon-sound-on');
@@ -46,7 +51,6 @@ const infoPopover = el('info-popover');
 const infoPopoverTitle = el('info-popover-title');
 const infoPopoverBody = el('info-popover-body');
 const btnLayerInfo = el('btn-layer-info');
-const infoCapsuleLabel = el('info-capsule-label');
 
 const timeLabelEl = el('time-label');
 const headlineEl = el('headline-text');
@@ -83,6 +87,9 @@ const audio = new AudioEngine();
 let scene = null;
 let isHidden = document.hidden;
 let stageState = { stage: 1, pauseGlobe: false };
+let qualityPref = 'auto';
+let fpsCap = 60; // 0 = MAX unlocked, 30, or 60
+let showFps = false;
 
 function syncSpinButton(spinning) {
   btnSpin.setAttribute('aria-pressed', String(spinning));
@@ -118,6 +125,16 @@ function resumeRenderLoop() {
   if (isHidden || !scene) return;
   lastTs = performance.now();
   scene.renderer.setAnimationLoop(frame);
+}
+
+function closeInfoPopover() {
+  infoPopover.classList.add('is-hidden');
+  btnLayerInfo.setAttribute('aria-expanded', 'false');
+}
+
+function closePerfPopover() {
+  perfPopover.classList.add('is-hidden');
+  btnQuality.setAttribute('aria-expanded', 'false');
 }
 
 const sim = new RealitySim({
@@ -162,8 +179,6 @@ const zoomPipeline = new SeamlessZoomPipeline(
 
 qualityLabel.textContent = scene.quality.toUpperCase();
 syncSpinButton(scene.autoRotate);
-
-// On mobile (< 768px) and tablet (768–1023px), default Layers panel CLOSED so globe fills the screen
 setLayersOpen(window.innerWidth >= 1024);
 
 // Forward wheel / two-finger pinch inside Stage 2 & Stage 3 so zooming never gets trapped
@@ -172,8 +187,6 @@ function handleStageWheel(e) {
   scene.adjustAltitudeByFactor(Math.exp(e.deltaY * 0.0022));
 }
 stage2Root.addEventListener('wheel', handleStageWheel, { passive: false });
-
-// In Stage 3 Street View, only trigger zoom-out on scroll-out / ctrl-wheel so dragging looks around 360°
 stage3Root.addEventListener(
   'wheel',
   (e) => {
@@ -185,7 +198,6 @@ stage3Root.addEventListener(
   { passive: false }
 );
 
-// Two-finger pinch altitude pass-through on Stage 2 (mobile)
 const stagePointers = new Map();
 let stagePinchDist = 0;
 stage2Root.addEventListener('pointerdown', (e) => {
@@ -228,7 +240,6 @@ function syncHeaderAndFx() {
     const activeVal = sel.visible ? sel.opacity : 0;
     fxSlider.value = String(activeVal);
     fxVal.textContent = `${Math.round(activeVal * 100)}%`;
-    infoCapsuleLabel.textContent = sel.label;
     infoPopoverTitle.textContent = sel.isDisaster
       ? `${sel.label} · ${sel.visible ? 'ACTIVE' : 'OFF'}`
       : `${sel.label} · ${sel.visible ? 'PRESENT' : 'DELETED'}`;
@@ -249,9 +260,7 @@ function renderLayersPanel() {
     head.textContent = group.collapsible
       ? `${sim.peopleExpanded ? '▾' : '▸'}  ${group.label}`
       : group.label;
-    if (group.collapsible) {
-      head.addEventListener('click', () => sim.togglePeopleFolder());
-    }
+    if (group.collapsible) head.addEventListener('click', () => sim.togglePeopleFolder());
     layersList.appendChild(head);
 
     if (group.collapsible && !sim.peopleExpanded) return;
@@ -289,11 +298,8 @@ function renderLayersPanel() {
 
       row.append(eye, thumb, name, pct);
       row.addEventListener('click', () => {
-        if (layer.id === 'cities') {
-          diveToCity(EXPLORER_CITIES[0], 12);
-        } else {
-          sim.selectLayer(layer.id);
-        }
+        if (layer.id === 'cities') diveToCity(EXPLORER_CITIES[0], 12);
+        else sim.selectLayer(layer.id);
       });
       layersList.appendChild(row);
     });
@@ -314,11 +320,7 @@ syncHeaderAndFx();
 
 // Planet & Spin controls
 btnEarth.addEventListener('click', () => { audio.unlock(); sim.setPlanet('earth'); });
-btnMars.addEventListener('click', () => {
-  audio.unlock();
-  scene.returnToOrbit();
-  sim.setPlanet('mars');
-});
+btnMars.addEventListener('click', () => { audio.unlock(); scene.returnToOrbit(); sim.setPlanet('mars'); });
 btnSpin.addEventListener('click', () => scene.toggleAutoRotate());
 
 // Back to Sky & Quick Place Search
@@ -338,17 +340,45 @@ searchForm.addEventListener('submit', async (e) => {
     searchInput.blur();
     diveToCity(hit, 12);
   } else {
-    headlineEl.textContent = `Could not find "${q}". Try Tokyo, Tiruchirappalli, or lat, lng.`;
+    headlineEl.textContent = `Could not find "${q}". Try Tokyo, Chennai, or lat, lng.`;
   }
 });
 
-// Quality tier cycle
-const TIERS = ['low', 'balanced', 'ultra'];
-btnQuality.addEventListener('click', () => {
-  const next = TIERS[(TIERS.indexOf(scene.quality) + 1) % TIERS.length];
-  scene.applyQualityTier(next);
-  zoomPipeline.setQuality(next);
-  qualityLabel.textContent = next.toUpperCase();
+// V7: Performance Settings Popover (AUTO / LOW / BALANCED / ULTRA + 30 / 60 / MAX FPS + Live FPS badge)
+function applyQualityPreference(pref) {
+  qualityPref = pref;
+  const resolved = pref === 'auto' ? detectQualityTier(scene.renderer.getContext()) : pref;
+  scene.applyQualityTier(resolved);
+  zoomPipeline.setQuality(resolved);
+  qualityLabel.textContent = pref === 'auto' ? `AUTO · ${resolved.toUpperCase()}` : resolved.toUpperCase();
+  document.querySelectorAll('.perf-btn[data-tier]').forEach((b) => {
+    b.classList.toggle('is-active', b.dataset.tier === pref);
+  });
+}
+
+btnQuality.addEventListener('click', (e) => {
+  e.stopPropagation();
+  closeInfoPopover();
+  const willOpen = perfPopover.classList.contains('is-hidden');
+  perfPopover.classList.toggle('is-hidden', !willOpen);
+  btnQuality.setAttribute('aria-expanded', String(willOpen));
+});
+perfPopover.addEventListener('click', (e) => e.stopPropagation());
+
+document.querySelectorAll('.perf-btn[data-tier]').forEach((btn) => {
+  btn.addEventListener('click', () => applyQualityPreference(btn.dataset.tier));
+});
+document.querySelectorAll('.perf-btn[data-fps]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    fpsCap = parseInt(btn.dataset.fps, 10) || 0;
+    document.querySelectorAll('.perf-btn[data-fps]').forEach((b) => {
+      b.classList.toggle('is-active', b === btn);
+    });
+  });
+});
+chkFpsCounter.addEventListener('change', (e) => {
+  showFps = e.target.checked;
+  fpsBadge.classList.toggle('is-hidden', !showFps);
 });
 
 // Snapshot PNG export
@@ -367,11 +397,7 @@ btnMute.addEventListener('click', () => {
   iconSoundOn.classList.toggle('is-hidden', muted);
   iconSoundOff.classList.toggle('is-hidden', !muted);
 });
-btnRestore.addEventListener('click', () => {
-  audio.unlock();
-  sim.restore();
-  scene.reset();
-});
+btnRestore.addEventListener('click', () => { audio.unlock(); sim.restore(); scene.reset(); });
 
 // Closeable / collapsible Layers panel
 btnCloseLayers.addEventListener('click', () => setLayersOpen(false));
@@ -383,9 +409,7 @@ btnFx.addEventListener('click', () => {
   const hidden = fxBar.classList.toggle('is-hidden');
   btnFx.classList.toggle('is-active', !hidden);
 });
-fxSlider.addEventListener('input', (e) => {
-  sim.setLayerOpacity(sim.selectedLayerId, parseFloat(e.target.value));
-});
+fxSlider.addEventListener('input', (e) => sim.setLayerOpacity(sim.selectedLayerId, parseFloat(e.target.value)));
 
 // Custom layer creator (+)
 btnAddLayer.addEventListener('click', () => {
@@ -432,7 +456,7 @@ btnUndo.addEventListener('click', () => { audio.unlock(); sim.undo(); });
 btnZoomIn.addEventListener('click', () => scene.zoomStep(-0.55));
 btnZoomOut.addEventListener('click', () => scene.zoomStep(0.55));
 
-// V6: LIVE / DAY / NIGHT real-time UTC lighting toggle
+// LIVE / DAY / NIGHT real-time UTC lighting toggle
 document.querySelectorAll('.light-btn[data-light]').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.light-btn[data-light]').forEach((b) => b.classList.remove('is-active'));
@@ -441,12 +465,7 @@ document.querySelectorAll('.light-btn[data-light]').forEach((btn) => {
   });
 });
 
-// V6: Collapsible PRESENT DAY text (Slider-Only Mode)
-function closeInfoPopover() {
-  infoPopover.classList.add('is-hidden');
-  btnLayerInfo.setAttribute('aria-expanded', 'false');
-}
-
+// Collapsible PRESENT DAY text (Slider-Only Mode)
 btnCollapseHero.addEventListener('click', () => {
   closeInfoPopover();
   heroReadout.classList.add('is-collapsed');
@@ -457,47 +476,37 @@ btnExpandHero.addEventListener('click', () => {
   btnExpandHero.classList.add('is-hidden');
 });
 
-// V6: Interactive (i) Layer Consequence Info Capsule
+// Rocket Info Capsule
 btnLayerInfo.addEventListener('click', (e) => {
   e.stopPropagation();
+  closePerfPopover();
   const willOpen = infoPopover.classList.contains('is-hidden');
   infoPopover.classList.toggle('is-hidden', !willOpen);
   btnLayerInfo.setAttribute('aria-expanded', String(willOpen));
 });
 infoPopover.addEventListener('click', (e) => e.stopPropagation());
+
 document.addEventListener('click', () => {
   if (!infoPopover.classList.contains('is-hidden')) closeInfoPopover();
+  if (!perfPopover.classList.contains('is-hidden')) closePerfPopover();
 });
 
-// Keyboard shortcuts (Space = spin/pause, Ctrl+Z = undo, R = restore, M = mute, Esc = close popover / return to sky)
+// Keyboard shortcuts
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (!infoPopover.classList.contains('is-hidden')) {
-      closeInfoPopover();
-      return;
-    }
-    if (stageState.stage >= 2) {
-      scene.returnToOrbit();
-      return;
-    }
+    if (!infoPopover.classList.contains('is-hidden')) { closeInfoPopover(); return; }
+    if (!perfPopover.classList.contains('is-hidden')) { closePerfPopover(); return; }
+    if (stageState.stage >= 2) { scene.returnToOrbit(); return; }
   }
   if (e.target.tagName === 'INPUT') return;
-  if (e.code === 'Space') {
-    e.preventDefault();
-    scene.toggleAutoRotate();
-  } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
-    e.preventDefault();
-    sim.undo();
-  } else if (e.key.toLowerCase() === 'r') {
-    sim.restore();
-    scene.reset();
-  } else if (e.key.toLowerCase() === 'm') {
-    btnMute.click();
-  }
+  if (e.code === 'Space') { e.preventDefault(); scene.toggleAutoRotate(); }
+  else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); sim.undo(); }
+  else if (e.key.toLowerCase() === 'r') { sim.restore(); scene.reset(); }
+  else if (e.key.toLowerCase() === 'm') btnMute.click();
 });
 
 // Dirty-checked throttled HUD updates (~10 Hz)
-const lastUI = { time: '', head: '', pop: '', slider: -1, health: -1, combo: '', alt: '', stage: -1, zoomingMid: false };
+const lastUI = { time: '', head: '', pop: '', slider: -1, health: -1, combo: '', alt: '', stage: -1, zoomingMid: false, fpsText: '' };
 function syncHUD(snap) {
   if (snap.timeLabel !== lastUI.time) { lastUI.time = snap.timeLabel; timeLabelEl.textContent = snap.timeLabel; }
   if (snap.headline !== lastUI.head) { lastUI.head = snap.headline; headlineEl.textContent = snap.headline; }
@@ -511,7 +520,7 @@ function syncHUD(snap) {
   if (hPct !== lastUI.health) {
     lastUI.health = hPct;
     healthBar.style.width = `${hPct}%`;
-    healthBar.style.backgroundColor = hPct <= 28 ? '#ef4444' : hPct <= 65 ? '#f59e0b' : '#3b82f6';
+    healthBar.style.backgroundColor = hPct <= 28 ? '#ef4444' : hPct <= 65 ? '#f59e0b' : '#2563eb';
     healthBarWrap.setAttribute('aria-valuenow', String(hPct));
   }
   const comboStr = snap.activeCombo ? `COMBO · ${snap.activeCombo.title.toUpperCase()}` : '';
@@ -521,10 +530,7 @@ function syncHUD(snap) {
     comboBadge.classList.toggle('is-hidden', !comboStr);
   }
   const altStr = formatAltitude(scene.altitudeKm);
-  if (altStr !== lastUI.alt) {
-    lastUI.alt = altStr;
-    altBadge.textContent = altStr;
-  }
+  if (altStr !== lastUI.alt) { lastUI.alt = altStr; altBadge.textContent = altStr; }
   if (stageState.stage !== lastUI.stage) {
     lastUI.stage = stageState.stage;
     const onSurface = stageState.stage >= 2;
@@ -540,20 +546,41 @@ function syncHUD(snap) {
 
 let lastTs = performance.now();
 let hudAccum = 0;
+let fpsFrames = 0;
+let fpsAccum = 0;
 function frame(ts) {
   if (isHidden) return;
   const now = typeof ts === 'number' ? ts : performance.now();
-  const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+  const elapsedMs = now - lastTs;
+
+  // Frame-rate cap pacing (30 / 60 / MAX)
+  if (fpsCap > 0) {
+    const minMs = fpsCap === 30 ? 32.2 : 15.2;
+    if (elapsedMs < minMs) return;
+  }
+
+  const dt = Math.min(0.05, Math.max(0.001, elapsedMs / 1000));
   lastTs = now;
 
-  const snap = sim.step(dt);
-
-  if (stageState.pauseGlobe && snap.planet === 'earth') {
-    // Pause Three.js orbital GPU rendering completely while Stage 2/3 fills the viewport
-    scene.stepAltitudeOnly(dt);
-  } else {
-    scene.update(snap, dt);
+  fpsFrames++;
+  fpsAccum += dt;
+  if (showFps && fpsAccum >= 0.4) {
+    const fps = Math.round(fpsFrames / fpsAccum);
+    const fpsStr = `${fps} FPS · ${scene.quality.toUpperCase()}`;
+    if (fpsStr !== lastUI.fpsText) {
+      lastUI.fpsText = fpsStr;
+      fpsBadge.textContent = fpsStr;
+    }
+    fpsFrames = 0;
+    fpsAccum = 0;
+  } else if (!showFps && fpsAccum >= 1.0) {
+    fpsFrames = 0;
+    fpsAccum = 0;
   }
+
+  const snap = sim.step(dt);
+  if (stageState.pauseGlobe && snap.planet === 'earth') scene.stepAltitudeOnly(dt);
+  else scene.update(snap, dt);
 
   stageState = zoomPipeline.sync(
     scene.altitudeKm,
@@ -565,7 +592,7 @@ function frame(ts) {
   );
 
   hudAccum += dt;
-  if (hudAccum >= 0.1) { // ~10 Hz HUD throttle
+  if (hudAccum >= 0.1) {
     hudAccum = 0;
     syncHUD(snap);
   }
@@ -584,5 +611,5 @@ window.__NO_MORE__ = {
   scene,
   zoomPipeline,
   diveToCity,
-  getPerfReport: () => scene.getPerfReport()
+  getPerfReport: () => ({ ...scene.getPerfReport(), qualityPref, fpsCap })
 };
