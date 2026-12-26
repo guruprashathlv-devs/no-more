@@ -333,6 +333,17 @@ btnMapMode.addEventListener('click', () => {
 });
 btnDiveCity.addEventListener('click', () => diveToCity(EXPLORER_CITIES[0], 12));
 
+searchInput.addEventListener('change', () => {
+  const q = searchInput.value.trim().toLowerCase();
+  if (!q) return;
+  const hit = EXPLORER_CITIES.find((c) => c.name.toLowerCase() === q);
+  if (hit) {
+    audio.unlock();
+    searchInput.blur();
+    diveToCity(hit, 12);
+  }
+});
+
 searchForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const q = searchInput.value.trim();

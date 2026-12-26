@@ -1508,6 +1508,15 @@ body.is-stage-surface .hero-readout {
     order: 7;
   }
 
+  .map-mode-pill {
+    order: 8;
+    pointer-events: auto;
+    height: 30px;
+    margin-top: 0.08rem;
+    padding: 0 0.62rem;
+    font-size: 0.54rem;
+  }
+
   .hero-readout.is-collapsed {
     top: auto;
     bottom: 4.1rem;
