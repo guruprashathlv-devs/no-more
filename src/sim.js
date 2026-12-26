@@ -1,250 +1,58 @@
 /**
- * Decoupled planetary simulation state, dual-scale (GLOBAL / REGIONAL) rules,
- * telemetry math, Time-Jump scrubber logic, and 20-ending combo matrix.
- * Zero Three.js or DOM imports.
+ * NO MORE v2 — Decoupled Layered Reality & Multi-Planetary Simulation Engine.
+ * Zero Three.js or DOM imports so physics, layers, undo history, and time-lapse
+ * sequences stay crisp, deterministic, and easily testable.
  */
 
-import { CITIES } from './cities.js';
+export const BASE_EARTH_POP = 8100000000;
 
-export const STORAGE_KEY = 'no-more:endings:v2';
-
-export const DELETIONS = [
-  {
-    id: 'moon',
-    label: 'THE MOON',
-    short: 'MOON',
-    code: 'D-01',
-    icon: '◐',
-    logOn: 'Moon deleted. Axial wobble & mega-tides initiated.',
-    logOff: 'Lunar anchor restored. Axis stabilizing.'
-  },
-  {
-    id: 'oceans',
-    label: 'THE OCEANS',
-    short: 'OCEANS',
-    code: 'D-02',
-    icon: '≈',
-    logOn: 'Oceans vaporizing. Trenches & mudflats exposed.',
-    logOff: 'Hydrosphere condensing back into basins.'
-  },
-  {
-    id: 'gravity',
-    label: 'GRAVITY',
-    short: 'GRAVITY',
-    code: 'D-03',
-    icon: '◌',
-    logOn: 'Gravity nullified. Debris & satellites escaping orbit.',
-    logOff: 'Gravitational well re-engaged. Debris recaptured.'
-  },
-  {
-    id: 'atmosphere',
-    label: 'ATMOSPHERE',
-    short: 'ATMOS',
-    code: 'D-04',
-    icon: '◎',
-    logOn: 'Atmosphere stripped. Sky pitch black. Meteors incoming.',
-    logOff: 'Rayleigh scattering envelope rebuilt.'
-  },
-  {
-    id: 'cold',
-    label: 'THE COLD',
-    short: 'COLD',
-    code: 'D-05',
-    icon: '△',
-    logOn: 'Thermal sink deleted. Polar ice flash-melting & flooding.',
-    logOff: 'Radiative cooling restored. Poles refreezing.'
-  },
-  {
-    id: 'rotation',
-    label: 'ROTATION',
-    short: 'SPIN',
-    code: 'D-06',
-    icon: '⟳',
-    logOn: 'Rotation halted. Noon magma / midnight frost locked.',
-    logOff: 'Angular momentum restored. Day cycle resuming.'
-  },
-  {
-    id: 'friction',
-    label: 'FRICTION',
-    short: 'FRICTION',
-    code: 'D-07',
-    icon: '≡',
-    logOn: 'Friction deleted. Supersonic vortex bands unleashed.',
-    logOff: 'Viscous damping restored. Jet streams calming.'
-  },
-  {
-    id: 'magnetosphere',
-    label: 'MAGNETIC FIELD',
-    short: 'MAGNET',
-    code: 'D-08',
-    icon: '⌘',
-    logOn: 'Magnetosphere collapsed. Global aurora & grid outages.',
-    logOff: 'Geodynamo shield restored. Solar wind deflected.'
-  },
-  {
-    id: 'darkness',
-    label: 'DARKNESS',
-    short: 'DARK',
-    code: 'D-09',
-    icon: '☀',
-    logOn: 'Darkness deleted. Night hemisphere locked in white glare.',
-    logOff: 'Shadow & thermal rest restored to night hemisphere.'
-  },
-  {
-    id: 'sound',
-    label: 'SOUND',
-    short: 'SOUND',
-    code: 'D-10',
-    icon: '⊘',
-    logOn: 'Sound deleted. Eerie pressurized silence across reality.',
-    logOff: 'Acoustic medium restored. Waves propagating.'
-  }
+export const LAYER_GROUPS = [
+  { id: 'emotions', label: 'CONCEPTS & EMOTIONS', collapsible: false },
+  { id: 'people', label: 'PEOPLE', collapsible: true },
+  { id: 'physical', label: 'PHYSICAL REALITY', collapsible: false },
+  { id: 'custom', label: 'CUSTOM LAYERS', collapsible: false }
 ];
 
-export const ENDINGS = [
-  // 3-deletion combos (checked first for priority)
-  {
-    id: 'deaf-eclipse',
-    title: 'Deaf Eclipse',
-    requires: ['moon', 'darkness', 'sound'],
-    severity: 'TERMINAL',
-    summary: 'Blinding shadowless light swallows a fractured Moon in total eerie silence.'
-  },
-  {
-    id: 'quiet-extinction',
-    title: 'Quiet Extinction',
-    requires: ['moon', 'oceans', 'atmosphere'],
-    severity: 'TERMINAL',
-    summary: 'No tides, no seas, no sound — only fractured stone tumbling beneath a silent sky.'
-  },
-  {
-    id: 'unbound-ember',
-    title: 'Unbound Ember',
-    requires: ['gravity', 'rotation', 'cold'],
-    severity: 'TERMINAL',
-    summary: 'A molten hemisphere peeling away into space while its twin freezes solid.'
-  },
-  {
-    id: 'electric-maelstrom',
-    title: 'Electric Maelstrom',
-    requires: ['atmosphere', 'friction', 'magnetosphere'],
-    severity: 'TERMINAL',
-    summary: 'Supersonic charged debris and unshielded solar fire scour every latitude bare.'
-  },
-  {
-    id: 'zero-protocol',
-    title: 'Zero Protocol',
-    requires: ['gravity', 'oceans', 'magnetosphere'],
-    severity: 'TERMINAL',
-    summary: 'Oceans boil into auroral ice rings as the planet forgets how to hold itself.'
-  },
+export const DEFAULT_LAYERS = [
+  // Emotions & Concepts
+  { id: 'hatred', label: 'HATRED', group: 'emotions', type: 'concept', negative: true, icon: '✦', defaultOn: true, defaultOpacity: 0.35, deleteText: 'Hatred erased. Global hostility plunges toward calm.' },
+  { id: 'hope', label: 'HOPE', group: 'emotions', type: 'concept', icon: '✧', defaultOn: true, defaultOpacity: 1.0, deleteText: 'Hope deleted. Strategic restraint collapses.' },
+  { id: 'jealousy', label: 'JEALOUSY', group: 'emotions', type: 'concept', negative: true, icon: '◇', defaultOn: true, defaultOpacity: 0.4, deleteText: 'Jealousy deleted. Rivalry dissipates across nations.' },
+  { id: 'love', label: 'LOVE', group: 'emotions', type: 'concept', icon: '♡', defaultOn: true, defaultOpacity: 1.0, deleteText: 'Love deleted. Escalation spirals in minutes.' },
+  { id: 'shame', label: 'SHAME', group: 'emotions', type: 'concept', icon: '◌', defaultOn: true, defaultOpacity: 1.0, deleteText: 'Shame deleted. Unchecked ambition accelerates.' },
+  { id: 'fear', label: 'FEAR', group: 'emotions', type: 'concept', icon: '△', defaultOn: true, defaultOpacity: 1.0, deleteText: 'Fear deleted. Deterrence fails across borders.' },
+  { id: 'greed', label: 'GREED', group: 'emotions', type: 'concept', negative: true, icon: '◆', defaultOn: true, defaultOpacity: 0.45, deleteText: 'Greed deleted. Ecological recovery begins.' },
 
-  // 2-deletion combos
-  {
-    id: 'whiteout-furnace',
-    title: 'Whiteout Furnace',
-    requires: ['cold', 'darkness'],
-    severity: 'EXTINCTION',
-    summary: 'No night to cool, no cold to save — blinding thermal glare cooks every ocean.'
-  },
-  {
-    id: 'silent-void',
-    title: 'Silent Void',
-    requires: ['atmosphere', 'sound'],
-    severity: 'EXTINCTION',
-    summary: 'With air and acoustics gone, meteor impacts detonate in haunting vacuum.'
-  },
-  {
-    id: 'blind-frenzy',
-    title: 'Blind Frenzy',
-    requires: ['darkness', 'friction'],
-    severity: 'EXTINCTION',
-    summary: 'Blinding perpetual daylight drives frictionless winds to apocalyptic velocity.'
-  },
-  {
-    id: 'tidal-abyss',
-    title: 'Tidal Abyss',
-    requires: ['moon', 'rotation'],
-    severity: 'EXTINCTION',
-    summary: 'Without lunar torque or spin, the planet locks into wild wobble and dead water.'
-  },
-  {
-    id: 'steam-furnace',
-    title: 'Steam Furnace',
-    requires: ['oceans', 'cold'],
-    severity: 'EXTINCTION',
-    summary: 'Vaporized seas trap runaway heat above scorching volcanic seabeds.'
-  },
-  {
-    id: 'hollow-drift',
-    title: 'Hollow Drift',
-    requires: ['gravity', 'atmosphere'],
-    severity: 'EXTINCTION',
-    summary: 'Stripped of air and weight, Earth unravels silently into the void.'
-  },
-  {
-    id: 'glass-infernum',
-    title: 'Glass Infernum',
-    requires: ['rotation', 'cold'],
-    severity: 'EXTINCTION',
-    summary: 'The locked sun-side vitrifies into glowing molten glass with no night relief.'
-  },
-  {
-    id: 'solar-scourge',
-    title: 'Solar Scourge',
-    requires: ['atmosphere', 'magnetosphere'],
-    severity: 'EXTINCTION',
-    summary: 'Unfiltered solar plasma strips the exposed crust under blinding auroras.'
-  },
-  {
-    id: 'magma-vortex',
-    title: 'Magma Vortex',
-    requires: ['oceans', 'friction'],
-    severity: 'EXTINCTION',
-    summary: 'Frictionless super-winds whip volcanic ash above exposed abyssal trenches.'
-  },
-  {
-    id: 'lunar-ejecta',
-    title: 'Lunar Ejecta',
-    requires: ['moon', 'gravity'],
-    severity: 'EXTINCTION',
-    summary: 'Both shattered moon and planet dissolve into a gleaming orbital debris arc.'
-  },
-  {
-    id: 'aurora-storm',
-    title: 'Aurora Storm',
-    requires: ['magnetosphere', 'friction'],
-    severity: 'EXTINCTION',
-    summary: 'Ionized jet streams ignite permanent supersonic ribbons across the sky.'
-  },
-  {
-    id: 'boiling-trench',
-    title: 'Boiling Trench',
-    requires: ['oceans', 'rotation'],
-    severity: 'EXTINCTION',
-    summary: 'A frozen night floor faces a sun-baked abyss of glowing hydrothermal scars.'
-  },
-  {
-    id: 'frozen-drift',
-    title: 'Frozen Drift',
-    requires: ['moon', 'cold'],
-    severity: 'EXTINCTION',
-    summary: 'Extreme axial swings plunge poles directly into relentless solar fire.'
-  },
-  {
-    id: 'hyper-hurricane',
-    title: 'Hyper-Hurricane',
-    requires: ['cold', 'friction'],
-    severity: 'EXTINCTION',
-    summary: 'Thermal energy with zero drag accelerates the sky into a single global vortex.'
-  },
-  {
-    id: 'shattered-crown',
-    title: 'Shattered Crown',
-    requires: ['moon', 'atmosphere'],
-    severity: 'EXTINCTION',
-    summary: 'Unshielded crust endures relentless meteor showers beside a broken lunar ring.'
-  }
+  // Civilization (> PEOPLE collapsible folder)
+  { id: 'cities', label: 'CITIES', group: 'people', type: 'civ', icon: '▦', defaultOn: true, defaultOpacity: 1.0, deleteText: 'Cities removed. Urban light corridors vanish.' },
+  { id: 'money', label: 'MONEY', group: 'people', type: 'civ', icon: '◎', defaultOn: true, defaultOpacity: 1.0, deleteText: 'Money deleted. Global trade stalls into quiet.' },
+  { id: 'power', label: 'POWER GRIDS', group: 'people', type: 'civ', icon: '⚡', defaultOn: true, defaultOpacity: 1.0, deleteText: 'Power grids offline. Night hemispheres go dark.' },
+  { id: 'borders', label: 'BORDERS', group: 'people', type: 'civ', icon: '⊞', defaultOn: true, defaultOpacity: 1.0, deleteText: 'Borders erased. Continental divisions dissolve.' },
+
+  // Physical Reality
+  { id: 'oceans', label: 'OCEANS', group: 'physical', type: 'phys', icon: '≈', defaultOn: true, defaultOpacity: 1.0, deleteText: 'Oceans drained. Mid-Atlantic Ridge exposed.' },
+  { id: 'clouds', label: 'CLOUDS', group: 'physical', type: 'phys', icon: '☁', defaultOn: true, defaultOpacity: 1.0, deleteText: 'Cloud deck cleared. Bare continents exposed.' },
+  { id: 'atmosphere', label: 'ATMOSPHERE', group: 'physical', type: 'phys', icon: '○', defaultOn: true, defaultOpacity: 1.0, deleteText: 'Atmosphere stripped. Sky snaps pitch black.' },
+  { id: 'gravity', label: 'GRAVITY', group: 'physical', type: 'phys', icon: '↓', defaultOn: true, defaultOpacity: 1.0, deleteText: 'Gravity weakened. Debris peels into orbit.' },
+  { id: 'moon', label: 'THE MOON', group: 'physical', type: 'phys', icon: '◐', defaultOn: true, defaultOpacity: 1.0, deleteText: 'Moon fractured. Axial wobble initiated.' },
+  { id: 'cold', label: 'THE COLD', group: 'physical', type: 'phys', icon: '❄', defaultOn: true, defaultOpacity: 1.0, deleteText: 'The Cold deleted. Polar caps flash-melt.' }
+];
+
+export const TIME_MILESTONES = [
+  { t: 0.0, label: 'PRESENT DAY' },
+  { t: 0.14, label: '3 MINUTES LATER' },
+  { t: 0.29, label: '14 MINUTES LATER' },
+  { t: 0.47, label: '4 YEARS LATER' },
+  { t: 0.65, label: '27 YEARS LATER' },
+  { t: 0.82, label: '103 YEARS LATER' },
+  { t: 1.0, label: '984 YEARS LATER' }
+];
+
+export const PRESETS = [
+  { id: 'delete-love', label: 'Delete Love' },
+  { id: 'drain-oceans', label: 'Drain the Oceans' },
+  { id: 'go-mars', label: 'Go Multi-Planetary' },
+  { id: 'peace-mode', label: 'Peace Mode' }
 ];
 
 function clamp(v, min, max) {
@@ -256,433 +64,438 @@ function lerp(a, b, t) {
   return a + (b - a) * clamp(t, 0, 1);
 }
 
-/**
- * Logarithmic mapping: 0s -> 1 Hour -> 1 Day -> 1 Year -> 1,000 Years
- */
-export function sliderToTimeInfo(norm) {
-  const t = clamp(norm, 0, 1);
-  if (t <= 0.005) return { years: 0, label: '0s', multiplier: 1 };
-  if (t < 0.25) {
-    const frac = t / 0.25;
-    const mins = Math.max(1, Math.round(Math.pow(frac, 2.0) * 60));
-    return { years: mins / 525600, label: mins >= 60 ? '1 Hour' : `${mins}m`, multiplier: 1 + frac * 10 };
+function hashWord(word) {
+  let h = 2166136261;
+  for (let i = 0; i < word.length; i++) {
+    h ^= word.charCodeAt(i);
+    h = Math.imul(h, 16777619);
   }
-  if (t < 0.5) {
-    const frac = (t - 0.25) / 0.25;
-    const hours = Math.max(1, Math.round(1 + frac * 23));
-    return { years: hours / 8760, label: hours >= 24 ? '1 Day' : `${hours}h`, multiplier: 11 + frac * 24 };
-  }
-  if (t < 0.75) {
-    const frac = (t - 0.5) / 0.25;
-    const days = Math.max(1, Math.round(1 + Math.pow(frac, 1.8) * 364));
-    return { years: days / 365, label: days >= 365 ? '1 Year' : `${days}d`, multiplier: 35 + frac * 65 };
-  }
-  const frac = (t - 0.75) / 0.25;
-  const years = 1 + Math.pow(frac, 2.5) * 999;
-  return {
-    years,
-    label: years >= 995 ? '1,000 Years' : `${Math.round(years)} Years`,
-    multiplier: 100 + frac * 650
-  };
+  return Math.abs(h);
 }
 
-export class PlanetarySim {
+const CUSTOM_OUTCOMES = [
+  (w) => `${w} erased. Global routines fracture into quiet confusion.`,
+  (w) => `No more ${w}. Cities rewrite their rhythms overnight.`,
+  (w) => `${w} deleted. Unexpected bloom spreads across coastal hubs.`,
+  (w) => `Without ${w}, humanity accelerates off-world toward Mars.`,
+  (w) => `${w} vanishes cleanly. An eerie golden hush settles in.`
+];
+
+export function getTimeLabel(norm) {
+  const t = clamp(norm, 0, 1);
+  if (t < 0.05) return 'PRESENT DAY';
+  let best = TIME_MILESTONES[0];
+  let bestDist = Infinity;
+  for (const m of TIME_MILESTONES) {
+    const d = Math.abs(t - m.t);
+    if (d < bestDist) {
+      bestDist = d;
+      best = m;
+    }
+  }
+  return best.label;
+}
+
+export class RealitySim {
   constructor(callbacks = {}) {
     this.callbacks = callbacks;
-    this.scope = 'global'; // 'global' | 'regional'
-    this.activeCity = CITIES[0]; // Tokyo default focus
-    this.regional = {}; // { [cityId]: { [deletionId]: true } }
+    this.planet = 'earth'; // 'earth' | 'mars'
+    this.layers = [];
+    this.selectedLayerId = 'oceans';
+    this.peopleExpanded = true;
 
-    this.active = {};
-    this.effects = {};
+    this.timeNorm = 0.0;
+    this.timePlaying = false;
+    this.timePlayTarget = 0.0;
+    this.simTime = 0;
+
+    this.headline = 'Toggle any layer to see what happens.';
+    this.population = BASE_EARTH_POP;
+    this.stability = 1.0;
+
+    // Animated smooth channels for 60 FPS shaders (zero allocations per frame)
+    this.smooth = {
+      oceanDrain: 0,
+      clouds: 1,
+      atmosphere: 1,
+      gravityMissing: 0,
+      moonMissing: 0,
+      coldMissing: 0,
+      cityLights: 1,
+      desert: 0,
+      missiles: 0,
+      peaceGlow: 0,
+      marsLandings: 0,
+      marsCities: 0,
+      customTint: 0
+    };
+
     this.pulses = {
       shake: 0,
-      chroma: 0,
-      moonShock: 0,
-      thermalWave: 0,
-      steamBurst: 0,
-      meteorBurst: 0,
-      auroraFlash: 0,
-      soundPulse: 0
+      shockwave: 0,
+      chroma: 0
     };
 
-    for (const d of DELETIONS) {
-      this.active[d.id] = false;
-      this.effects[d.id] = 0;
-    }
-
-    this.discovered = this._loadDiscovered();
-    this.currentEnding = null;
-    this.extinct = false;
-
-    this.elapsedSec = 0;
-    this.simTime = 0;
-    this.timeSlider = 0;
-    this.timeInfo = sliderToTimeInfo(0);
-
-    this.logs = [];
-    this.telemetry = {
-      tempC: 15.0,
-      seaLevelM: 0,
-      oxygenPct: 21.0,
-      axisTiltDeg: 23.4,
-      habitabilityPct: 100.0
-    };
-
-    this._log('Orbital console online. Earth nominal at 100%.');
+    this.history = [];
+    this._resetLayers(false);
   }
 
-  _loadDiscovered() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem('no-more:endings:v1');
-      if (!raw) return new Set();
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) return new Set();
-      const validIds = new Set(ENDINGS.map((e) => e.id));
-      return new Set(parsed.filter((id) => validIds.has(id)));
-    } catch {
-      return new Set();
-    }
+  _resetLayers(pushUndo = false) {
+    if (pushUndo) this.pushHistory();
+    this.layers = DEFAULT_LAYERS.map((d) => ({
+      id: d.id,
+      label: d.label,
+      group: d.group,
+      type: d.type,
+      negative: Boolean(d.negative),
+      icon: d.icon,
+      visible: d.defaultOn,
+      opacity: d.defaultOpacity,
+      deleteText: d.deleteText,
+      isCustom: false
+    }));
   }
 
-  _saveDiscovered() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(this.discovered)));
-    } catch {
-      // Ignore private-mode storage errors
-    }
-  }
-
-  _formatStamp() {
-    const s = Math.max(0, Math.floor(this.elapsedSec));
-    const mm = String(Math.floor(s / 60)).padStart(2, '0');
-    const ss = String(s % 60).padStart(2, '0');
-    return `${mm}:${ss}`;
-  }
-
-  _log(message, level = 'info') {
-    const entry = {
-      stamp: this._formatStamp(),
-      message,
-      level,
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-    };
-    this.logs.unshift(entry);
-    if (this.logs.length > 28) this.logs.length = 28;
-    this.callbacks.onLog?.(entry);
-  }
-
-  setScope(scope) {
-    this.scope = scope === 'regional' ? 'regional' : 'global';
-    this._log(
-      this.scope === 'regional'
-        ? `Target scope switched to REGIONAL (${this.activeCity.name.toUpperCase()}).`
-        : 'Target scope switched to GLOBAL planetary constants.',
-      'info'
-    );
-  }
-
-  setActiveCity(city) {
-    if (!city) return;
-    this.activeCity = city;
-    this._log(`Diving to ${city.name.toUpperCase()} (${city.lat.toFixed(1)}°, ${city.lng.toFixed(1)}°).`, 'info');
-  }
-
-  isDeletionActiveForCity(id, cityId = this.activeCity?.id) {
-    if (this.active[id]) return true;
-    return Boolean(this.regional[cityId]?.[id]);
-  }
-
-  getActiveCityDeletions(cityId = this.activeCity?.id) {
-    return DELETIONS.filter((d) => this.isDeletionActiveForCity(d.id, cityId)).map((d) => d.id);
-  }
-
-  getCityStatus(city = this.activeCity) {
-    const regionalHits = this.regional[city.id] ? Object.values(this.regional[city.id]).filter(Boolean).length : 0;
-    const globalHab = this.telemetry.habitabilityPct;
-    const effective = clamp(globalHab - regionalHits * 28, 0, 100);
-    if (effective <= 0) return { label: 'LOST', level: 'crit', survivalPct: 0 };
-    if (effective <= 32) return { label: 'CRITICAL', level: 'crit', survivalPct: Math.round(effective) };
-    if (effective <= 72) return { label: 'STRESSED', level: 'warn', survivalPct: Math.round(effective) };
-    return { label: 'NOMINAL', level: 'ok', survivalPct: Math.round(effective) };
-  }
-
-  getActiveIds() {
-    return DELETIONS.filter((d) => this.active[d.id]).map((d) => d.id);
-  }
-
-  getActiveLabels() {
-    return DELETIONS.filter((d) => this.active[d.id]).map((d) => d.label);
-  }
-
-  getCombinedActiveCount() {
-    const set = new Set(this.getActiveIds());
-    for (const c of Object.values(this.regional)) {
-      for (const [k, v] of Object.entries(c)) {
-        if (v) set.add(k);
-      }
-    }
-    return set.size;
-  }
-
-  setTimeSlider(norm) {
-    const clamped = clamp(norm, 0, 1);
-    const prevLabel = this.timeInfo.label;
-    this.timeSlider = clamped;
-    this.timeInfo = sliderToTimeInfo(clamped);
-    if (this.timeInfo.label === '1,000 Years' && prevLabel !== '1,000 Years' && this.getCombinedActiveCount() > 0) {
-      this._log('Time-jump reached +1,000 years. Decay accelerated.', 'warn');
-    }
-  }
-
-  toggleDeletion(id) {
-    if (!(id in this.active)) return false;
-    const meta = DELETIONS.find((d) => d.id === id);
-
-    if (this.scope === 'regional' && this.activeCity) {
-      const cid = this.activeCity.id;
-      if (!this.regional[cid]) this.regional[cid] = {};
-      const next = !this.regional[cid][id];
-      this.regional[cid][id] = next;
-      if (next) {
-        this._triggerDeleteImpulse(id, 0.72);
-        this._log(`${meta.label} deleted in ${this.activeCity.name.toUpperCase()} [REGIONAL].`, 'critical');
-        this.callbacks.onDelete?.(id, true, 'regional', this.activeCity);
-      } else {
-        this._log(`${meta.label} restored in ${this.activeCity.name.toUpperCase()}.`, 'info');
-        this.callbacks.onDelete?.(id, false, 'regional', this.activeCity);
-      }
-      return next;
-    }
-
-    const next = !this.active[id];
-    this.active[id] = next;
-
-    if (next) {
-      this._triggerDeleteImpulse(id, 1.0);
-      this._log(meta.logOn, 'critical');
-      this.callbacks.onDelete?.(id, true, 'global', this.activeCity);
-    } else {
-      this.pulses.chroma = Math.max(this.pulses.chroma, 0.25);
-      this._log(meta.logOff, 'info');
-      this.callbacks.onDelete?.(id, false, 'global', this.activeCity);
-      if (this.telemetry.habitabilityPct > 0.5) {
-        this.extinct = false;
-      }
-    }
-
-    this._evaluateCombos();
-    return next;
-  }
-
-  _triggerDeleteImpulse(id, scale = 1.0) {
-    this.pulses.shake = Math.min(1.8, this.pulses.shake + (id === 'moon' ? 1.35 : id === 'gravity' ? 1.15 : 0.85) * scale);
-    this.pulses.chroma = Math.min(1.0, this.pulses.chroma + 0.85 * scale);
-
-    if (id === 'moon') this.pulses.moonShock = 1.0;
-    else if (id === 'oceans') this.pulses.steamBurst = 1.0;
-    else if (id === 'cold') this.pulses.thermalWave = 1.0;
-    else if (id === 'atmosphere') this.pulses.meteorBurst = 1.0;
-    else if (id === 'magnetosphere') this.pulses.auroraFlash = 1.0;
-    else if (id === 'sound') this.pulses.soundPulse = 1.0;
-  }
-
-  _evaluateCombos() {
-    let matched = null;
-    for (const ending of ENDINGS) {
-      if (ending.requires.every((req) => this.active[req])) {
-        matched = ending;
-        break;
-      }
-    }
-
-    this.currentEnding = matched;
-    if (matched && !this.discovered.has(matched.id)) {
-      this.discovered.add(matched.id);
-      this._saveDiscovered();
-      this._log(`Ending unlocked: ${matched.title.toUpperCase()} (${this.discovered.size}/${ENDINGS.length}).`, 'gold');
-      this.callbacks.onEndingUnlocked?.(matched, this.discovered.size, ENDINGS.length);
-    }
-  }
-
-  getDisplayEnding() {
-    if (this.currentEnding) return this.currentEnding;
-    const active = this.getActiveIds();
-    if (active.length === 1) {
-      const meta = DELETIONS.find((d) => d.id === active[0]);
-      return {
-        id: 'single-collapse',
-        title: `${meta.label.replace('THE ', '')} COLLAPSE`,
-        severity: 'EXTINCTION',
-        summary: `A single missing constant unraveled the biosphere over ${this.timeInfo.label === '0s' ? 'compressed epochs' : this.timeInfo.label}.`
-      };
-    }
+  _snapshotState() {
     return {
-      id: 'total-collapse',
-      title: 'Biosphere Collapse',
-      severity: 'TERMINAL',
-      summary: 'Compounding planetary failures pushed Earth past every survivable boundary.'
+      planet: this.planet,
+      timeNorm: this.timeNorm,
+      selectedLayerId: this.selectedLayerId,
+      headline: this.headline,
+      layers: this.layers.map((l) => ({ ...l }))
     };
+  }
+
+  pushHistory() {
+    this.history.push(this._snapshotState());
+    if (this.history.length > 40) this.history.shift();
+  }
+
+  undo() {
+    if (!this.history.length) return false;
+    const prev = this.history.pop();
+    this.planet = prev.planet;
+    this.timeNorm = prev.timeNorm;
+    this.selectedLayerId = prev.selectedLayerId;
+    this.headline = prev.headline;
+    this.layers = prev.layers.map((l) => ({ ...l }));
+    this.timePlaying = false;
+    this.callbacks.onStateChange?.('undo');
+    return true;
+  }
+
+  getLayer(id) {
+    return this.layers.find((l) => l.id === id) || null;
+  }
+
+  getLayerValue(id) {
+    const l = this.getLayer(id);
+    if (!l) return 1.0;
+    return l.visible ? clamp(l.opacity, 0, 1) : 0.0;
+  }
+
+  selectLayer(id) {
+    if (!this.getLayer(id)) return;
+    this.selectedLayerId = id;
+    this.callbacks.onStateChange?.('select');
+  }
+
+  togglePeopleFolder() {
+    this.peopleExpanded = !this.peopleExpanded;
+    this.callbacks.onStateChange?.('folder');
+  }
+
+  toggleLayer(id) {
+    const layer = this.getLayer(id);
+    if (!layer) return false;
+    this.pushHistory();
+    layer.visible = !layer.visible;
+    this.selectedLayerId = id;
+
+    if (!layer.visible) {
+      this.headline = layer.deleteText;
+      this.pulses.shake = Math.min(1.2, this.pulses.shake + (id === 'moon' ? 0.9 : id === 'oceans' ? 0.55 : 0.45));
+      this.pulses.chroma = Math.min(0.85, this.pulses.chroma + 0.5);
+      if (id === 'love' || id === 'hope' || id === 'moon' || id === 'atmosphere') {
+        this.pulses.shockwave = 1.0;
+      }
+      // Auto-advance time-lapse for signature viral moments
+      if ((id === 'love' || id === 'hope') && this.timeNorm < 0.12) {
+        this._startTimeLapse(0.29);
+      } else if (id === 'oceans' && this.timeNorm < 0.2) {
+        this._startTimeLapse(0.65);
+      }
+      this.callbacks.onAction?.(id, 'delete', layer);
+    } else {
+      this.headline = `${layer.label} restored.`;
+      this.callbacks.onAction?.(id, 'restore', layer);
+    }
+
+    this.callbacks.onStateChange?.('toggle');
+    return layer.visible;
+  }
+
+  setLayerOpacity(id, opacity) {
+    const layer = this.getLayer(id);
+    if (!layer) return;
+    layer.opacity = clamp(opacity, 0, 1);
+    if (layer.opacity > 0.01 && !layer.visible) layer.visible = true;
+    this.callbacks.onStateChange?.('opacity');
+  }
+
+  addCustomLayer(rawWord) {
+    const word = (rawWord || '').trim().toUpperCase().slice(0, 20);
+    if (!word) return null;
+    const h = hashWord(word);
+    const id = `custom-${word.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${h % 999}`;
+    if (this.getLayer(id)) return null;
+
+    this.pushHistory();
+    const outcome = CUSTOM_OUTCOMES[h % CUSTOM_OUTCOMES.length](word);
+    const layer = {
+      id,
+      label: word,
+      group: 'custom',
+      type: 'custom',
+      icon: '◈',
+      visible: false, // Adding a word deletes it immediately for instant delight!
+      opacity: 1.0,
+      deleteText: outcome,
+      isCustom: true,
+      hash: h
+    };
+    this.layers.push(layer);
+    this.selectedLayerId = id;
+    this.headline = outcome;
+    this.pulses.shockwave = 0.85;
+    this.pulses.chroma = 0.4;
+    this.callbacks.onAction?.(id, 'delete', layer);
+    this.callbacks.onStateChange?.('custom');
+    return layer;
+  }
+
+  removeCustomLayer(id) {
+    const idx = this.layers.findIndex((l) => l.id === id && l.isCustom);
+    if (idx === -1) return false;
+    this.pushHistory();
+    this.layers.splice(idx, 1);
+    this.selectedLayerId = 'oceans';
+    this.callbacks.onStateChange?.('custom');
+    return true;
+  }
+
+  deleteSelected() {
+    const layer = this.getLayer(this.selectedLayerId);
+    if (!layer) return;
+    if (layer.isCustom && !layer.visible) {
+      this.removeCustomLayer(layer.id);
+    } else if (layer.visible) {
+      this.toggleLayer(layer.id);
+    } else {
+      this.toggleLayer(layer.id);
+    }
+  }
+
+  setPlanet(planet) {
+    const next = planet === 'mars' ? 'mars' : 'earth';
+    if (next === this.planet) return;
+    this.pushHistory();
+    this.planet = next;
+    this.pulses.chroma = 0.35;
+    if (next === 'mars') {
+      this.headline = 'Multi-planetary shift initiated. Mars target locked.';
+      if (this.timeNorm < 0.42) this._startTimeLapse(0.82);
+    } else {
+      this.headline = 'Returned to Earth orbital frame.';
+    }
+    this.callbacks.onAction?.(next, 'planet');
+    this.callbacks.onStateChange?.('planet');
+  }
+
+  setTimeNorm(norm) {
+    this.timePlaying = false;
+    this.timeNorm = clamp(norm, 0, 1);
+  }
+
+  _startTimeLapse(targetNorm) {
+    this.timePlayTarget = clamp(targetNorm, 0, 1);
+    this.timePlaying = true;
+  }
+
+  applyPreset(presetId) {
+    this.pushHistory();
+    if (presetId === 'delete-love') {
+      this._resetLayers(false);
+      this.planet = 'earth';
+      this.getLayer('love').visible = false;
+      this.getLayer('hope').visible = false;
+      this.getLayer('hatred').opacity = 1.0;
+      this.timeNorm = 0.04;
+      this._startTimeLapse(0.29);
+      this.headline = 'Love deleted. Ballistic escalation in progress.';
+      this.pulses.shockwave = 1.0;
+      this.pulses.shake = 0.9;
+      this.callbacks.onAction?.('love', 'delete');
+    } else if (presetId === 'drain-oceans') {
+      this._resetLayers(false);
+      this.planet = 'earth';
+      this.getLayer('oceans').visible = false;
+      this.timeNorm = 0.1;
+      this._startTimeLapse(0.65);
+      this.headline = 'Oceans drained. Mid-Atlantic Ridge & trenches exposed.';
+      this.pulses.shake = 0.6;
+      this.callbacks.onAction?.('oceans', 'delete');
+    } else if (presetId === 'go-mars') {
+      this.planet = 'mars';
+      this.timeNorm = 0.35;
+      this._startTimeLapse(0.84);
+      this.headline = 'Humanity migrates. Mars glows with new cities.';
+      this.pulses.chroma = 0.4;
+      this.callbacks.onAction?.('mars', 'planet');
+    } else if (presetId === 'peace-mode') {
+      this._resetLayers(false);
+      this.planet = 'earth';
+      this.getLayer('hatred').visible = false;
+      this.getLayer('jealousy').visible = false;
+      this.getLayer('fear').visible = false;
+      this.getLayer('greed').visible = false;
+      this.getLayer('love').opacity = 1.0;
+      this.getLayer('hope').opacity = 1.0;
+      this.timeNorm = 0.65;
+      this.headline = 'Peace Mode active. Earth stabilizes and flourishes.';
+      this.callbacks.onAction?.('peace', 'restore');
+    }
+    this.callbacks.onStateChange?.('preset');
   }
 
   restore() {
-    for (const d of DELETIONS) {
-      this.active[d.id] = false;
-      this.effects[d.id] = 0;
-    }
-    this.regional = {};
-    this.currentEnding = null;
-    this.extinct = false;
-    this.timeSlider = 0;
-    this.timeInfo = sliderToTimeInfo(0);
-    Object.keys(this.pulses).forEach((k) => {
-      this.pulses[k] = 0;
-    });
-    this.pulses.shake = 0.2;
-    this.telemetry = {
-      tempC: 15.0,
-      seaLevelM: 0,
-      oxygenPct: 21.0,
-      axisTiltDeg: 23.4,
-      habitabilityPct: 100.0
-    };
-    this._log('Planetary constants restored. Biosphere at 100%.', 'restore');
-    this.callbacks.onRestore?.();
+    this.pushHistory();
+    this._resetLayers(false);
+    this.planet = 'earth';
+    this.timeNorm = 0.0;
+    this.timePlaying = false;
+    this.population = BASE_EARTH_POP;
+    this.headline = 'All layers restored. Earth nominal.';
+    this.pulses.shake = 0.18;
+    this.pulses.shockwave = 0;
+    this.pulses.chroma = 0.2;
+    this.callbacks.onAction?.('restore', 'restore');
+    this.callbacks.onStateChange?.('restore');
   }
 
   step(rawDt) {
     const dt = clamp(rawDt, 0, 0.05);
-    this.elapsedSec += dt;
+    this.simTime += dt;
 
-    for (const d of DELETIONS) {
-      const target = this.active[d.id] ? 1 : 0;
-      const speed = d.id === 'atmosphere' && target === 1 ? 8.0 : d.id === 'darkness' ? 5.5 : d.id === 'sound' ? 6.5 : 2.2;
-      const rate = target > this.effects[d.id] ? speed : 3.2;
-      this.effects[d.id] = lerp(this.effects[d.id], target, 1 - Math.exp(-rate * dt));
+    if (this.timePlaying) {
+      const diff = this.timePlayTarget - this.timeNorm;
+      if (Math.abs(diff) < 0.004) {
+        this.timeNorm = this.timePlayTarget;
+        this.timePlaying = false;
+      } else {
+        this.timeNorm += diff * Math.min(1, dt * 1.15) + Math.sign(diff) * dt * 0.028;
+        this.timeNorm = clamp(this.timeNorm, 0, 1);
+      }
     }
 
-    this.pulses.shake = Math.max(0, this.pulses.shake - dt * 2.2);
+    const vOceans = this.getLayerValue('oceans');
+    const vClouds = this.getLayerValue('clouds');
+    const vAtmo = this.getLayerValue('atmosphere');
+    const vGrav = this.getLayerValue('gravity');
+    const vMoon = this.getLayerValue('moon');
+    const vCold = this.getLayerValue('cold');
+    const vCities = this.getLayerValue('cities');
+    const vPower = this.getLayerValue('power');
+    const vMoney = this.getLayerValue('money');
+    const vHope = this.getLayerValue('hope');
+    const vLove = this.getLayerValue('love');
+    const vFear = this.getLayerValue('fear');
+    const vBorders = this.getLayerValue('borders');
+    const vHatred = this.getLayerValue('hatred');
+    const vJealousy = this.getLayerValue('jealousy');
+    const vGreed = this.getLayerValue('greed');
+
+    // Compute sequence targets
+    const oceanDrainTarget = clamp(1.0 - vOceans, 0, 1);
+    const desertTarget = oceanDrainTarget * clamp((this.timeNorm - 0.35) / 0.55, 0, 1);
+
+    const instability =
+      (1.0 - vHope) * 0.55 +
+      (1.0 - vLove) * 0.6 +
+      (1.0 - vFear) * (1.0 - vBorders) * 0.55 +
+      vHatred * 0.45 * (1.0 - vLove * 0.4);
+    const missileWindow = this.timeNorm < 0.52 ? 1.0 : clamp(1.0 - (this.timeNorm - 0.52) / 0.25, 0, 1);
+    const missileTarget = this.planet === 'earth' ? clamp((instability - 0.42) * 1.85, 0, 1) * (0.35 + 0.65 * missileWindow) : 0;
+
+    const peaceTarget =
+      (1.0 - vHatred) * 0.35 +
+      (1.0 - vJealousy) * 0.25 +
+      (1.0 - vGreed) * 0.25 +
+      vLove * 0.15;
+
+    const marsActive = this.planet === 'mars' ? 1.0 : 0.0;
+    const marsLandTarget = marsActive * clamp((this.timeNorm - 0.22) / 0.32, 0, 1);
+    const marsCityTarget = marsActive * clamp((this.timeNorm - 0.54) / 0.38, 0, 1);
+
+    const customDeleted = this.layers.filter((l) => l.isCustom && !l.visible).length;
+    const customTarget = clamp(customDeleted * 0.35, 0, 1);
+
+    const s = this.smooth;
+    const k = 1 - Math.exp(-3.2 * dt);
+    s.oceanDrain = lerp(s.oceanDrain, oceanDrainTarget, 1 - Math.exp(-1.9 * dt));
+    s.clouds = lerp(s.clouds, vClouds, k);
+    s.atmosphere = lerp(s.atmosphere, vAtmo, 1 - Math.exp(-5.0 * dt));
+    s.gravityMissing = lerp(s.gravityMissing, 1.0 - vGrav, k);
+    s.moonMissing = lerp(s.moonMissing, 1.0 - vMoon, k);
+    s.coldMissing = lerp(s.coldMissing, 1.0 - vCold, k);
+    s.cityLights = lerp(s.cityLights, vCities * vPower * (0.35 + 0.65 * vMoney), k);
+    s.desert = lerp(s.desert, desertTarget, 1 - Math.exp(-2.2 * dt));
+    s.missiles = lerp(s.missiles, missileTarget, 1 - Math.exp(-3.4 * dt));
+    s.peaceGlow = lerp(s.peaceGlow, clamp(peaceTarget - instability, 0, 1), k);
+    s.marsLandings = lerp(s.marsLandings, marsLandTarget, k);
+    s.marsCities = lerp(s.marsCities, marsCityTarget, 1 - Math.exp(-2.5 * dt));
+    s.customTint = lerp(s.customTint, customTarget, k);
+
+    this.pulses.shake = Math.max(0, this.pulses.shake - dt * 2.1);
+    this.pulses.shockwave = Math.max(0, this.pulses.shockwave - dt * 0.58);
     this.pulses.chroma = Math.max(0, this.pulses.chroma - dt * 1.9);
-    this.pulses.moonShock = Math.max(0, this.pulses.moonShock - dt * 0.55);
-    this.pulses.thermalWave = Math.max(0, this.pulses.thermalWave - dt * 0.45);
-    this.pulses.steamBurst = Math.max(0, this.pulses.steamBurst - dt * 0.35);
-    this.pulses.meteorBurst = Math.max(0, this.pulses.meteorBurst - dt * 0.3);
-    this.pulses.auroraFlash = Math.max(0, this.pulses.auroraFlash - dt * 0.5);
-    this.pulses.soundPulse = Math.max(0, this.pulses.soundPulse - dt * 0.45);
 
-    const activeCount = this.getActiveIds().length;
-    const tFactor = clamp(this.timeSlider, 0, 1);
-    const epochBias = Math.pow(tFactor, 0.72);
-    this.simTime += dt * (1 + epochBias * 6.0);
-
-    const {
-      moon: eMoon,
-      oceans: eOceans,
-      gravity: eGravity,
-      atmosphere: eAtmos,
-      cold: eCold,
-      rotation: eRot,
-      friction: eFric,
-      magnetosphere: eMag,
-      darkness: eDark,
-      sound: eSound
-    } = this.effects;
-
-    // Temperature (°C)
-    let targetTemp = 15.0;
-    targetTemp += eCold * (145 + epochBias * 340);
-    targetTemp += eDark * (115 + epochBias * 220);
-    targetTemp += eOceans * (62 + epochBias * 140);
-    targetTemp += eRot * (48 + epochBias * 95);
-    targetTemp += eFric * (34 + epochBias * 85);
-    targetTemp += eMag * (18 + epochBias * 55);
-    targetTemp -= eAtmos * (88 - (eCold + eDark) * 95 + epochBias * 70);
-    targetTemp -= eGravity * (42 + epochBias * 65);
-    targetTemp += Math.sin(this.simTime * 0.65) * eMoon * 16;
-
-    // Sea Level (m)
-    let targetSea = 0;
-    if (eOceans > 0.01) {
-      targetSea = lerp((eCold + eDark * 0.4) * 68, -3680, Math.min(1, eOceans * 1.15));
+    // Live population readout
+    if (this.planet === 'mars') {
+      const targetPop =
+        this.timeNorm < 0.35
+          ? 0
+          : this.timeNorm < 0.62
+            ? Math.round(lerp(120, 4200, (this.timeNorm - 0.35) / 0.27))
+            : this.timeNorm < 0.85
+              ? Math.round(lerp(4200, 12400000, (this.timeNorm - 0.62) / 0.23))
+              : Math.round(lerp(12400000, 680000000, (this.timeNorm - 0.85) / 0.15));
+      this.population = Math.round(lerp(this.population, targetPop, 1 - Math.exp(-4.0 * dt)));
     } else {
-      targetSea = (eCold + eDark * 0.35) * (68 + epochBias * 54) + eGravity * (28 + epochBias * 180) + eMoon * Math.sin(this.simTime * 0.9) * 19;
+      const loss =
+        s.oceanDrain * (0.38 + s.desert * 0.48) +
+        (1.0 - s.atmosphere) * 0.92 +
+        s.gravityMissing * 0.85 +
+        s.missiles * (0.28 + this.timeNorm * 0.45) +
+        (1.0 - vCities) * 0.62 +
+        (1.0 - vPower) * 0.24 +
+        s.coldMissing * 0.42;
+      const targetPop = Math.round(BASE_EARTH_POP * clamp(1.0 - loss, 0, 1.04));
+      this.population = Math.round(lerp(this.population, targetPop, 1 - Math.exp(-2.8 * dt)));
     }
 
-    // Oxygen (%)
-    const o2Loss =
-      eAtmos * 21.0 +
-      eOceans * (10.5 + epochBias * 7.5) +
-      eGravity * (14.0 + epochBias * 6.5) +
-      eCold * (7.2 + epochBias * 9.5) +
-      eDark * (5.8 + epochBias * 8.2) +
-      eRot * (6.0 + epochBias * 7.8) +
-      eMag * (4.8 + epochBias * 9.2) +
-      eFric * (5.2 + epochBias * 8.0) +
-      eMoon * (2.5 + epochBias * 5.0);
-    const targetO2 = clamp(21.0 - o2Loss, 0, 21.0);
+    this.stability = clamp(1.0 - instability * 0.65 - s.oceanDrain * 0.35 - (1.0 - s.atmosphere) * 0.55, 0, 1);
 
-    // Axis Tilt (°)
-    const wobble = Math.sin(this.simTime * 2.15) * 29.0 + Math.cos(this.simTime * 0.87) * 18.0 * (0.4 + epochBias * 0.6);
-    const targetTilt = clamp(23.4 + eMoon * wobble + eRot * 8.5 + eGravity * Math.sin(this.simTime * 1.3) * 14, 0.5, 89.2);
-
-    // Habitability (%)
-    let damage =
-      eMoon * (18 + epochBias * 26) +
-      eOceans * (46 + epochBias * 38) +
-      eGravity * (58 + epochBias * 42) +
-      eAtmos * (68 + epochBias * 32) +
-      eCold * (42 + epochBias * 45) +
-      eDark * (36 + epochBias * 40) +
-      eSound * (4 + epochBias * 6) +
-      eRot * (44 + epochBias * 40) +
-      eFric * (32 + epochBias * 44) +
-      eMag * (30 + epochBias * 42);
-
-    if (activeCount >= 2) damage += (activeCount - 1) * 14;
-    if (this.currentEnding) damage = Math.max(damage, 78 + epochBias * 28);
-    if (activeCount > 0 && epochBias > 0.72) damage += (epochBias - 0.72) * 145;
-
-    const targetHab = clamp(100.0 - damage, 0, 100.0);
-
-    const smooth = 1 - Math.exp(-3.2 * dt);
-    this.telemetry.tempC = clamp(lerp(this.telemetry.tempC, targetTemp, smooth), -273, 2100);
-    this.telemetry.seaLevelM = clamp(lerp(this.telemetry.seaLevelM, targetSea, smooth), -3800, 420);
-    this.telemetry.oxygenPct = clamp(lerp(this.telemetry.oxygenPct, targetO2, smooth), 0, 21);
-    this.telemetry.axisTiltDeg = clamp(lerp(this.telemetry.axisTiltDeg, targetTilt, 1 - Math.exp(-4.5 * dt)), 0.5, 89.5);
-    this.telemetry.habitabilityPct = clamp(lerp(this.telemetry.habitabilityPct, targetHab, 1 - Math.exp(-2.4 * dt)), 0, 100);
-
-    if (this.telemetry.habitabilityPct < 0.35 && activeCount >= 2) {
-      this.telemetry.habitabilityPct = 0;
-    }
-
-    if (this.telemetry.habitabilityPct <= 0 && !this.extinct && activeCount > 0) {
-      this.extinct = true;
-      const ending = this.getDisplayEnding();
-      this._log(`HABITABILITY 0% — ${ending.title.toUpperCase()}.`, 'critical');
-      this.callbacks.onExtinction?.(ending, this.getSnapshot());
-    }
-
-    return this.getSnapshot();
-  }
-
-  getSnapshot() {
     return {
-      scope: this.scope,
-      activeCity: this.activeCity,
-      regional: this.regional,
-      active: { ...this.active },
-      effects: { ...this.effects },
-      pulses: { ...this.pulses },
-      telemetry: { ...this.telemetry },
-      timeSlider: this.timeSlider,
-      timeInfo: { ...this.timeInfo },
+      planet: this.planet,
+      timeNorm: this.timeNorm,
+      timeLabel: getTimeLabel(this.timeNorm),
+      headline: this.headline,
+      population: this.population,
+      stability: this.stability,
       simTime: this.simTime,
-      elapsedSec: this.elapsedSec,
-      extinct: this.extinct,
-      currentEnding: this.currentEnding,
-      discoveredCount: this.discovered.size,
-      totalEndings: ENDINGS.length,
-      discoveredIds: Array.from(this.discovered)
+      smooth: s,
+      pulses: this.pulses
     };
   }
 }

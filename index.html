@@ -3,300 +3,150 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>NO MORE — Delete reality. Watch what breaks.</title>
+    <title>NO MORE — Delete anything. See what happens.</title>
     <meta
       name="description"
-      content="NO MORE is an interactive 3D planet-deletion sandbox. Dive from orbit into real cities, delete physics, and watch the chain reactions unfold."
+      content="NO MORE is a clean, tactile 3D planet editor where you can toggle off oceans, gravity, love, hope, or go multi-planetary to Mars and watch what happens."
     />
     <meta name="theme-color" content="#020408" />
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23020408'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%232563EB' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='6' fill='%23FFFFFF'/%3E%3C/svg%3E" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23020408'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%23FFFFFF' stroke-width='3'/%3E%3Ccircle cx='32' cy='32' r='5' fill='%23FFFFFF'/%3E%3C/svg%3E" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Montserrat:wght@300;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Montserrat:wght@400;600;700&display=swap"
       rel="stylesheet"
     />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <main class="app-shell">
-      <div id="canvas-root" aria-label="Interactive 3D Earth simulation"></div>
+      <div id="canvas-root" aria-label="Interactive 3D planetary canvas"></div>
 
-      <!-- Title Screen -->
-      <section id="title-screen" class="title-screen" aria-label="Title screen">
-        <div class="title-content">
-          <h1 class="brand-title">NO MORE</h1>
-          <p class="brand-tagline">Delete reality. Watch what breaks.</p>
-          <button id="btn-enter" class="btn-enter" type="button">ENTER</button>
+      <!-- Minimal Top Bar -->
+      <header class="top-bar">
+        <div class="top-left">
+          <span class="brand-mark">NO MORE</span>
+          <div class="planet-switch" role="group" aria-label="Select planet">
+            <button id="btn-planet-earth" class="planet-btn is-active" type="button">EARTH</button>
+            <button id="btn-planet-mars" class="planet-btn" type="button">MARS</button>
+          </div>
+        </div>
+
+        <div class="top-right">
+          <button id="btn-quality" class="top-chip" type="button" title="Switch graphics quality tier">
+            QUALITY: <strong id="quality-label">ULTRA</strong>
+          </button>
+          <button id="btn-mute" class="icon-btn" type="button" aria-label="Toggle audio mute" aria-pressed="false" title="Toggle audio (M)">
+            <svg id="icon-sound-on" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            </svg>
+            <svg id="icon-sound-off" class="is-hidden" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <line x1="22" y1="9" x2="16" y2="15"></line>
+              <line x1="16" y1="9" x2="22" y2="15"></line>
+            </svg>
+          </button>
+          <button id="btn-restore" class="restore-btn" type="button" title="Restore all layers (R)">RESTORE</button>
+          <button id="btn-toggle-layers" class="top-chip layers-toggle-btn" type="button">LAYERS</button>
+        </div>
+      </header>
+
+      <!-- Centered Editorial Time-Lapse Readout + Scrubber -->
+      <section class="hero-readout" aria-live="polite">
+        <div id="time-label" class="time-label-serif">PRESENT DAY</div>
+        <p id="headline-text" class="headline-sub">Toggle any layer to see what happens.</p>
+
+        <div class="timeline-wrap">
+          <input
+            id="timeline-slider"
+            class="timeline-slider"
+            type="range"
+            min="0"
+            max="1"
+            step="0.002"
+            value="0"
+            aria-label="Time-lapse scrubber"
+          />
+        </div>
+
+        <div class="preset-row" role="group" aria-label="Scenario presets">
+          <button class="preset-chip" data-preset="delete-love" type="button">Delete Love</button>
+          <button class="preset-chip" data-preset="drain-oceans" type="button">Drain the Oceans</button>
+          <button class="preset-chip" data-preset="go-mars" type="button">Go Multi-Planetary</button>
+          <button class="preset-chip" data-preset="peace-mode" type="button">Peace Mode</button>
         </div>
       </section>
 
-      <!-- Photo Mode Exit Pill -->
-      <button id="btn-exit-photo" class="photo-exit-pill is-hidden" type="button">
-        EXIT PHOTO MODE
-      </button>
+      <!-- Floating Minimal Creative-Editor Toolbar Pill -->
+      <nav class="editor-pill" aria-label="Editor tools">
+        <button class="tool-btn is-active" data-tool="move" type="button" title="Move / Orbit">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>
+        </button>
+        <button class="tool-btn" data-tool="select" type="button" title="Select">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/></svg>
+        </button>
+        <button class="tool-btn" data-tool="brush" type="button" title="Restore Brush">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18.37 2.63 14 7l-1.59-1.59a2 2 0 0 0-2.82 0L8 7l9 9 1.59-1.59a2 2 0 0 0 0-2.82L17 10l4.37-4.37a2.12 2.12 0 1 0-3-3Z"/></svg>
+        </button>
+        <button class="tool-btn" data-tool="eraser" type="button" title="Eraser (Delete Selected)">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/></svg>
+        </button>
+        <span class="pill-sep" aria-hidden="true"></span>
+        <button id="btn-undo" class="tool-btn" type="button" title="Undo (Ctrl+Z)" aria-label="Undo">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+        </button>
+        <button id="btn-zoom-in" class="tool-btn" type="button" title="Zoom in" aria-label="Zoom in">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+        </button>
+        <button id="btn-zoom-out" class="tool-btn" type="button" title="Zoom out" aria-label="Zoom out">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+        </button>
+      </nav>
 
-      <!-- Active Simulation HUD -->
-      <div id="hud" class="hud is-hidden" aria-hidden="true">
-        <!-- Top Header Bar -->
-        <header class="hud-header">
-          <div class="hud-left-cluster">
-            <span class="hud-brand-mark">NO MORE</span>
-            <span id="alt-badge" class="alt-badge">ALT 19,200 km</span>
+      <!-- Floating Photoshop-Style Layers Panel -->
+      <aside id="layers-panel" class="layers-panel" aria-label="Layers panel">
+        <div class="sheet-handle" id="sheet-handle" aria-hidden="true"><span></span></div>
 
-            <div class="segmented" role="group" aria-label="Deletion scope">
-              <button id="btn-scope-global" class="seg-btn is-active" type="button">GLOBAL</button>
-              <button id="btn-scope-regional" class="seg-btn" type="button">REGIONAL</button>
-            </div>
-          </div>
-
-          <div class="hud-actions">
-            <div class="segmented segmented--cam" role="group" aria-label="Camera mode">
-              <button id="btn-cam-orbit" class="seg-btn is-active" type="button" title="Orbit view">ORBIT</button>
-              <button id="btn-cam-drone" class="seg-btn" type="button" title="Drone skyline flythrough">DRONE</button>
-              <button id="btn-cam-photo" class="seg-btn" type="button" title="Hide HUD for screenshot">PHOTO</button>
-            </div>
-
-            <button id="btn-rec" class="hud-rec-btn" type="button" title="Record 12s .webm clip">
-              <span class="rec-dot"></span>
-              <span id="rec-label">REC</span>
-            </button>
-
-            <button id="btn-settings" class="hud-icon-btn" type="button" aria-label="Engine settings" title="3D Tiles & Engine Settings">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="3"></circle>
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-              </svg>
-            </button>
-
-            <button id="btn-endings" class="hud-chip" type="button" title="View discovered endings">
-              <span class="chip-dot"></span>
-              <span id="endings-counter">FOUND 0 / 20 ENDINGS</span>
-            </button>
-
-            <button
-              id="btn-mute"
-              class="hud-icon-btn"
-              type="button"
-              aria-label="Toggle audio mute"
-              aria-pressed="false"
-              title="Toggle audio (M)"
-            >
-              <svg id="icon-sound-on" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
-              </svg>
-              <svg id="icon-sound-off" class="is-hidden" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                <line x1="23" y1="9" x2="17" y2="15"></line>
-                <line x1="17" y1="9" x2="23" y2="15"></line>
-              </svg>
-            </button>
-
-            <button id="btn-restore" class="hud-restore-btn" type="button" title="Restore Earth (R)">
-              RESTORE
-            </button>
-          </div>
-        </header>
-
-        <!-- City Quick-Jump Bar -->
-        <div class="city-bar" aria-label="City quick jump">
-          <div id="city-pins" class="city-pins"></div>
-          <form id="city-search-form" class="city-search-form">
-            <input
-              id="city-search-input"
-              class="city-search-input"
-              type="text"
-              placeholder="City or lat, lng"
-              aria-label="Search city or coordinates"
-            />
-          </form>
-          <button id="btn-random-city" class="city-pill city-pill--util" type="button" title="Jump to random city">RANDOM</button>
+        <div class="layers-head">
+          <span class="layers-title">Layers</span>
+          <span id="pop-counter" class="layers-pop">EARTH · 8,100,000,000</span>
         </div>
 
-        <!-- Floating Global Diagnostics Panel -->
-        <aside class="diagnostics" aria-label="Planetary diagnostics">
-          <div class="diag-row">
-            <span class="diag-label">TEMP</span>
-            <span id="stat-temp" class="diag-value">15.0°C</span>
+        <!-- fx Opacity / Intensity Modifier -->
+        <div id="fx-bar" class="fx-bar">
+          <div class="fx-bar-top">
+            <span id="fx-layer-name" class="fx-label">OCEANS · INTENSITY</span>
+            <span id="fx-val" class="fx-val">100%</span>
           </div>
-          <div class="diag-row">
-            <span class="diag-label">SEA LEVEL</span>
-            <span id="stat-sea" class="diag-value">0 m</span>
-          </div>
-          <div class="diag-row">
-            <span class="diag-label">OXYGEN</span>
-            <span id="stat-o2" class="diag-value">21.0%</span>
-          </div>
-          <div class="diag-row">
-            <span class="diag-label">AXIS TILT</span>
-            <span id="stat-tilt" class="diag-value">23.4°</span>
-          </div>
-          <div class="diag-hab">
-            <div class="diag-hab-head">
-              <span class="diag-label">HABITABILITY</span>
-              <span id="stat-hab" class="diag-value diag-value--hab">100%</span>
-            </div>
-            <div class="hab-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="hab-bar-wrap">
-              <div id="hab-bar" class="hab-fill"></div>
-            </div>
-          </div>
-        </aside>
-
-        <!-- Floating Local City Telemetry Badge -->
-        <aside class="city-card" aria-label="Focused city telemetry">
-          <div class="city-card-head">
-            <span id="city-name" class="city-card-name">TOKYO</span>
-            <span id="city-status" class="city-status is-ok">NOMINAL</span>
-          </div>
-          <div class="city-card-grid">
-            <div class="city-kv">
-              <span class="diag-label">LOCAL TIME</span>
-              <span id="city-time" class="city-v">--:--</span>
-            </div>
-            <div class="city-kv">
-              <span class="diag-label">POP</span>
-              <span id="city-pop" class="city-v">37.1M</span>
-            </div>
-            <div class="city-kv">
-              <span class="diag-label">ELEV</span>
-              <span id="city-elev" class="city-v">40 m</span>
-            </div>
-            <div class="city-kv">
-              <span class="diag-label">SURVIVAL</span>
-              <span id="city-surv" class="city-v">100%</span>
-            </div>
-          </div>
-        </aside>
-
-        <!-- Unlock Toast -->
-        <div id="unlock-toast" class="unlock-toast" role="status" aria-live="polite">
-          <span class="toast-kicker">ENDING DISCOVERED</span>
-          <span id="toast-title" class="toast-title">Tidal Abyss</span>
+          <input id="fx-slider" class="fx-slider" type="range" min="0" max="1" step="0.01" value="1" aria-label="Selected layer intensity" />
         </div>
 
-        <!-- Bottom Console Cluster -->
-        <section class="console-bottom" aria-label="Simulation controls">
-          <div class="time-scrubber">
-            <div class="time-scrubber-head">
-              <span class="time-label">TIME-JUMP</span>
-              <span id="time-readout" class="time-readout">0s</span>
-            </div>
-            <input
-              id="time-slider"
-              class="time-slider"
-              type="range"
-              min="0"
-              max="1"
-              step="0.001"
-              value="0"
-              aria-label="Time-jump acceleration slider"
-            />
-            <div class="time-ticks" aria-hidden="true">
-              <span>0s</span>
-              <span>1 Hour</span>
-              <span>1 Day</span>
-              <span>1 Year</span>
-              <span>1,000 Years</span>
-            </div>
-          </div>
+        <!-- Scrollable Layer Tree -->
+        <div id="layers-list" class="layers-list"></div>
 
-          <nav id="delete-dock" class="delete-dock" aria-label="Delete reality toggles"></nav>
+        <!-- Inline Custom Layer Input (+ button) -->
+        <form id="custom-layer-form" class="custom-layer-form is-hidden">
+          <input
+            id="custom-layer-input"
+            class="custom-layer-input"
+            type="text"
+            maxlength="20"
+            placeholder="SCHOOL, WIFI, TIME..."
+            aria-label="Custom layer name"
+          />
+          <button class="custom-add-btn" type="submit">DELETE</button>
+        </form>
 
-          <div class="event-ticker" role="log" aria-live="polite">
-            <span class="ticker-prompt">&gt;</span>
-            <span id="ticker-text" class="ticker-text">00:00 — Orbital console online. Earth nominal at 100%.</span>
-          </div>
-        </section>
-      </div>
-
-      <!-- Engine & Optional Ultra-Real 3D Tiles Settings Modal -->
-      <div id="settings-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-        <div class="modal-panel">
-          <div class="modal-head">
-            <div>
-              <p class="modal-kicker">RENDERING ENGINE</p>
-              <h2 id="settings-title" class="modal-title">Hybrid Globe Settings</h2>
-            </div>
-            <button id="btn-close-settings" class="hud-icon-btn" type="button" aria-label="Close settings">✕</button>
-          </div>
-          <p class="ext-summary">
-            Default mode runs the zero-key <strong>NASA 2K Hybrid WebGL + Instanced 3D Skylines</strong> engine at locked 60 FPS. Optionally store API keys locally to enable external Photorealistic 3D Tiles streaming in future sessions.
-          </p>
-          <div class="settings-fields">
-            <label class="field-group">
-              <span class="ext-label">CESIUM ION TOKEN (OPTIONAL)</span>
-              <input id="input-cesium-token" class="settings-input" type="password" placeholder="eyJhbGciOi..." autocomplete="off" />
-            </label>
-            <label class="field-group">
-              <span class="ext-label">GOOGLE MAPS 3D TILES API KEY (OPTIONAL)</span>
-              <input id="input-google-key" class="settings-input" type="password" placeholder="AIzaSy..." autocomplete="off" />
-            </label>
-          </div>
-          <div class="share-card-actions">
-            <button id="btn-save-settings" class="btn-primary" type="button">SAVE LOCALLY</button>
-            <button id="btn-clear-settings" class="btn-secondary" type="button">CLEAR</button>
-          </div>
+        <!-- Photoshop Mini-Bar Footer -->
+        <div class="layers-footer">
+          <button id="btn-fx" class="footer-btn is-active" type="button" title="Toggle intensity slider">fx</button>
+          <button id="btn-add-layer" class="footer-btn" type="button" title="Add custom layer (+)">+</button>
+          <button id="btn-trash" class="footer-btn footer-btn--danger" type="button" title="Toggle/Delete selected layer" aria-label="Delete selected layer">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
+          </button>
         </div>
-      </div>
-
-      <!-- Discovered Endings Gallery Modal -->
-      <div id="endings-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="endings-modal-title">
-        <div class="modal-panel modal-panel--wide">
-          <div class="modal-head">
-            <div>
-              <p class="modal-kicker">EXTINCTION ARCHIVE</p>
-              <h2 id="endings-modal-title" class="modal-title">FOUND 0 / 20 ENDINGS</h2>
-            </div>
-            <button id="btn-close-endings" class="hud-icon-btn" type="button" aria-label="Close endings archive">✕</button>
-          </div>
-          <div id="endings-grid" class="endings-grid"></div>
-        </div>
-      </div>
-
-      <!-- Cause of Extinction Share Card Modal -->
-      <div id="extinction-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="ext-title">
-        <div class="modal-panel share-card">
-          <div class="share-card-top">
-            <span id="ext-severity" class="ext-severity">CAUSE OF EXTINCTION</span>
-            <span class="ext-brand">NO MORE</span>
-          </div>
-          <h2 id="ext-title" class="ext-title">Tidal Abyss</h2>
-          <p id="ext-summary" class="ext-summary"></p>
-
-          <div class="ext-section">
-            <span class="ext-label">ACTIVE DELETIONS</span>
-            <div id="ext-deletions" class="ext-pills"></div>
-          </div>
-
-          <div class="ext-stats">
-            <div class="ext-stat">
-              <span class="ext-stat-k">TEMP</span>
-              <span id="ext-temp" class="ext-stat-v">0°C</span>
-            </div>
-            <div class="ext-stat">
-              <span class="ext-stat-k">SEA LEVEL</span>
-              <span id="ext-sea" class="ext-stat-v">0 m</span>
-            </div>
-            <div class="ext-stat">
-              <span class="ext-stat-k">OXYGEN</span>
-              <span id="ext-o2" class="ext-stat-v">0%</span>
-            </div>
-            <div class="ext-stat">
-              <span class="ext-stat-k">TIME</span>
-              <span id="ext-time" class="ext-stat-v">0s</span>
-            </div>
-          </div>
-
-          <div class="share-card-actions">
-            <button id="btn-download-card" class="btn-primary" type="button">DOWNLOAD PNG</button>
-            <button id="btn-copy-summary" class="btn-secondary" type="button">COPY</button>
-            <button id="btn-keep-exploring" class="btn-secondary" type="button">RESUME</button>
-            <button id="btn-ext-restore" class="btn-danger" type="button">RESTORE</button>
-          </div>
-        </div>
-      </div>
+      </aside>
     </main>
 
     <script type="module" src="/src/main.js"></script>
