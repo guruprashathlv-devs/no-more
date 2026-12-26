@@ -84,6 +84,7 @@ export class VFXSystem {
     this._initMarsLanders();
     this._initMoonDebris();
     this._initGravityEscape();
+    this._initAsteroidAndAsh();
   }
 
   _initShockwave() {
@@ -389,11 +390,92 @@ export class VFXSystem {
       }
       posAttr.needsUpdate = true;
     }
+
+    // 6. Asteroid Hypersonic Entry Streak
+    const showAst = (smooth.asteroid || 0) > 0.03;
+    this.asteroidLine.visible = showAst;
+    if (showAst) {
+      const p = (simTime * 0.65) % 1.0;
+      const headDist = 2.6 - p * 1.58;
+      const tailDist = headDist + 0.42;
+      const arr = this.asteroidLine.geometry.attributes.position.array;
+      const hx = 0.76, hy = 0.35, hz = 0.54;
+      const len = Math.hypot(hx, hy, hz) || 1;
+      arr[0] = (hx / len) * tailDist + 0.22 * (1 - p);
+      arr[1] = (hy / len) * tailDist + 0.38 * (1 - p);
+      arr[2] = (hz / len) * tailDist;
+      arr[3] = (hx / len) * headDist + 0.14 * (1 - p);
+      arr[4] = (hy / len) * headDist + 0.24 * (1 - p);
+      arr[5] = (hz / len) * headDist;
+      this.asteroidLine.geometry.attributes.position.needsUpdate = true;
+      this.asteroidLine.material.opacity = Math.min(0.95, smooth.asteroid * (1.0 - p * 0.35));
+    }
+
+    // 7. Supervolcano Ash Plume
+    const showAsh = (smooth.supervolcano || 0) > 0.03;
+    this.ashPoints.visible = showAsh;
+    if (showAsh) {
+      this.ashPoints.material.opacity = Math.min(0.55, smooth.supervolcano * 0.55);
+      const posAttr = this.ashPoints.geometry.attributes.position;
+      const arr = posAttr.array;
+      for (let i = 0; i < this.ashCount; i++) {
+        const s = this.ashSeeds[i];
+        const life = (s.phase + simTime * s.speed) % 1.0;
+        const r = 1.02 + life * 0.22;
+        const drift = life * s.swirl;
+        arr[i * 3] = s.dir.x * r + drift;
+        arr[i * 3 + 1] = s.dir.y * r + life * 0.08;
+        arr[i * 3 + 2] = s.dir.z * r - drift * 0.6;
+      }
+      posAttr.needsUpdate = true;
+    }
+  }
+
+  _initAsteroidAndAsh() {
+    const aPos = new Float32Array(6);
+    const aGeo = new THREE.BufferGeometry();
+    aGeo.setAttribute('position', new THREE.BufferAttribute(aPos, 3));
+    const aMat = new THREE.LineBasicMaterial({
+      color: '#ffd699',
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    this.asteroidLine = new THREE.Line(aGeo, aMat);
+    this.asteroidLine.visible = false;
+    this.earthGroup.add(this.asteroidLine);
+
+    const count = 420;
+    this.ashCount = count;
+    const positions = new Float32Array(count * 3);
+    this.ashSeeds = [];
+    for (let i = 0; i < count; i++) {
+      const u = Math.random();
+      const v = Math.random();
+      const theta = 2 * Math.PI * u;
+      const phi = Math.acos(2 * v - 1);
+      const dir = new THREE.Vector3(Math.sin(phi) * Math.cos(theta), Math.cos(phi), Math.sin(phi) * Math.sin(theta));
+      this.ashSeeds.push({ dir, phase: Math.random(), speed: 0.14 + Math.random() * 0.18, swirl: (Math.random() - 0.5) * 0.22 });
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({
+      color: '#6b6560',
+      size: 0.08,
+      map: this.discTex,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false
+    });
+    this.ashPoints = new THREE.Points(geo, mat);
+    this.ashPoints.visible = false;
+    this.earthGroup.add(this.ashPoints);
   }
 
   dispose() {
     this.discTex.dispose();
-    const groups = [this.shockMesh, this.missileLines, this.missileHeads, this.landerMesh, this.moonDebris, this.escapePoints];
+    const groups = [this.shockMesh, this.missileLines, this.missileHeads, this.landerMesh, this.moonDebris, this.escapePoints, this.asteroidLine, this.ashPoints];
     groups.forEach((obj) => {
       obj?.geometry?.dispose();
       obj?.material?.dispose();

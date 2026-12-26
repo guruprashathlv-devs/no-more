@@ -6,7 +6,7 @@
     <title>NO MORE — Delete anything. See what happens.</title>
     <meta
       name="description"
-      content="NO MORE is a clean, tactile 3D planet editor where you can toggle off oceans, gravity, love, hope, or go multi-planetary to Mars and watch what happens."
+      content="NO MORE is a clean, tactile 3D planet editor where you can toggle off oceans, gravity, love, trigger disasters, explore real 3D cities, or go multi-planetary to Mars."
     />
     <meta name="theme-color" content="#020408" />
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23020408'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%23FFFFFF' stroke-width='3'/%3E%3Ccircle cx='32' cy='32' r='5' fill='%23FFFFFF'/%3E%3C/svg%3E" />
@@ -30,11 +30,26 @@
             <button id="btn-planet-earth" class="planet-btn is-active" type="button">EARTH</button>
             <button id="btn-planet-mars" class="planet-btn" type="button">MARS</button>
           </div>
+          <button id="btn-spin-toggle" class="icon-btn" type="button" aria-label="Pause auto-rotation" aria-pressed="true" title="Spin / Pause (Space)">
+            <svg id="icon-spin-pause" viewBox="0 0 24 24" width="13" height="13" fill="currentColor">
+              <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+              <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+            </svg>
+            <svg id="icon-spin-play" class="is-hidden" viewBox="0 0 24 24" width="13" height="13" fill="currentColor">
+              <polygon points="6 4 20 12 6 20 6 4"></polygon>
+            </svg>
+          </button>
         </div>
 
         <div class="top-right">
           <button id="btn-quality" class="top-chip" type="button" title="Switch graphics quality tier">
             QUALITY: <strong id="quality-label">ULTRA</strong>
+          </button>
+          <button id="btn-snapshot" class="icon-btn" type="button" aria-label="Save snapshot PNG" title="Export clean PNG snapshot">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+              <circle cx="12" cy="13" r="4"></circle>
+            </svg>
           </button>
           <button id="btn-mute" class="icon-btn" type="button" aria-label="Toggle audio mute" aria-pressed="false" title="Toggle audio (M)">
             <svg id="icon-sound-on" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -48,14 +63,22 @@
             </svg>
           </button>
           <button id="btn-restore" class="restore-btn" type="button" title="Restore all layers (R)">RESTORE</button>
-          <button id="btn-toggle-layers" class="top-chip layers-toggle-btn" type="button">LAYERS</button>
         </div>
       </header>
 
-      <!-- Centered Editorial Time-Lapse Readout + Scrubber -->
+      <!-- Floating Layers Reopen Pill (shown whenever Layers panel is closed) -->
+      <button id="btn-reopen-layers" class="layers-reopen-pill is-hidden" type="button" aria-label="Open Layers panel">
+        <span>Layers</span>
+      </button>
+
+      <!-- Centered Editorial Time-Lapse Readout + Planetary Health Bar -->
       <section class="hero-readout" aria-live="polite">
+        <div id="combo-badge" class="combo-badge is-hidden">COMBO</div>
         <div id="time-label" class="time-label-serif">PRESENT DAY</div>
-        <p id="headline-text" class="headline-sub">Toggle any layer to see what happens.</p>
+        <div class="health-wrap" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="health-bar-wrap">
+          <div id="health-bar" class="health-fill"></div>
+        </div>
+        <p id="headline-text" class="headline-sub">Toggle any layer or trigger a disaster.</p>
 
         <div class="timeline-wrap">
           <input
@@ -74,7 +97,7 @@
           <button class="preset-chip" data-preset="delete-love" type="button">Delete Love</button>
           <button class="preset-chip" data-preset="drain-oceans" type="button">Drain the Oceans</button>
           <button class="preset-chip" data-preset="go-mars" type="button">Go Multi-Planetary</button>
-          <button class="preset-chip" data-preset="peace-mode" type="button">Peace Mode</button>
+          <button class="preset-chip" id="btn-open-explorer" type="button">Explore Street View</button>
         </div>
       </section>
 
@@ -89,7 +112,7 @@
         <button class="tool-btn" data-tool="brush" type="button" title="Restore Brush">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18.37 2.63 14 7l-1.59-1.59a2 2 0 0 0-2.82 0L8 7l9 9 1.59-1.59a2 2 0 0 0 0-2.82L17 10l4.37-4.37a2.12 2.12 0 1 0-3-3Z"/></svg>
         </button>
-        <button class="tool-btn" data-tool="eraser" type="button" title="Eraser (Delete Selected)">
+        <button class="tool-btn" data-tool="eraser" type="button" title="Eraser (Toggle Selected)">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/></svg>
         </button>
         <span class="pill-sep" aria-hidden="true"></span>
@@ -104,16 +127,18 @@
         </button>
       </nav>
 
-      <!-- Floating Photoshop-Style Layers Panel -->
+      <!-- Floating Closeable Photoshop-Style Layers Panel -->
       <aside id="layers-panel" class="layers-panel" aria-label="Layers panel">
         <div class="sheet-handle" id="sheet-handle" aria-hidden="true"><span></span></div>
 
         <div class="layers-head">
-          <span class="layers-title">Layers</span>
-          <span id="pop-counter" class="layers-pop">EARTH · 8,100,000,000</span>
+          <div class="layers-head-left">
+            <span class="layers-title">Layers</span>
+            <span id="pop-counter" class="layers-pop">EARTH · 8,100,000,000</span>
+          </div>
+          <button id="btn-close-layers" class="layers-close-btn" type="button" aria-label="Close Layers panel" title="Close Layers">×</button>
         </div>
 
-        <!-- fx Opacity / Intensity Modifier -->
         <div id="fx-bar" class="fx-bar">
           <div class="fx-bar-top">
             <span id="fx-layer-name" class="fx-label">OCEANS · INTENSITY</span>
@@ -122,10 +147,8 @@
           <input id="fx-slider" class="fx-slider" type="range" min="0" max="1" step="0.01" value="1" aria-label="Selected layer intensity" />
         </div>
 
-        <!-- Scrollable Layer Tree -->
         <div id="layers-list" class="layers-list"></div>
 
-        <!-- Inline Custom Layer Input (+ button) -->
         <form id="custom-layer-form" class="custom-layer-form is-hidden">
           <input
             id="custom-layer-input"
@@ -138,7 +161,6 @@
           <button class="custom-add-btn" type="submit">DELETE</button>
         </form>
 
-        <!-- Photoshop Mini-Bar Footer -->
         <div class="layers-footer">
           <button id="btn-fx" class="footer-btn is-active" type="button" title="Toggle intensity slider">fx</button>
           <button id="btn-add-layer" class="footer-btn" type="button" title="Add custom layer (+)">+</button>
@@ -147,6 +169,9 @@
           </button>
         </div>
       </aside>
+
+      <!-- Lazy-Loaded City & Street View Explorer Modal -->
+      <div id="explorer-modal" class="explorer-modal is-hidden" role="dialog" aria-modal="true" aria-label="City and Street View Explorer"></div>
     </main>
 
     <script type="module" src="/src/main.js"></script>

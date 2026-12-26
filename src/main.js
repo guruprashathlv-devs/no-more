@@ -1,11 +1,14 @@
 /**
- * NO MORE v2 — Entry Point
- * Wires RealitySim (Photoshop Layers, fx opacity, Undo history, custom layers,
- * Earth/Mars time-lapse sequences), clean hero PlanetScene (ZERO satellites),
- * AudioEngine, and responsive desktop/tablet/mobile UI.
+ * NO MORE v3 — Entry Point
+ * - Auto-Rotate Play/Pause (button + Space shortcut; drag pauses cleanly)
+ * - Closeable × Layers Panel (minimized bottom pill on mobile < 768px)
+ * - Reordered Layers: PHYSICAL REALITY -> DISASTERS -> CONCEPTS -> PEOPLE
+ * - Lazy-loaded Street View & MapLibre 3D City Explorer (pauses WebGL while open)
+ * - Live Planetary Health Bar, Disaster Combo Chain Log & Snapshot PNG export
+ * - Throttled ~10 Hz dirty-checked HUD updates
  */
 
-import { LAYER_GROUPS, RealitySim } from './sim.js';
+import { EXPLORER_CITIES, LAYER_GROUPS, RealitySim } from './sim.js';
 import { PlanetScene } from './scene.js';
 import { AudioEngine } from './audio.js';
 
@@ -14,19 +17,29 @@ const el = (id) => document.getElementById(id);
 const canvasRoot = el('canvas-root');
 const btnEarth = el('btn-planet-earth');
 const btnMars = el('btn-planet-mars');
+const btnSpin = el('btn-spin-toggle');
+const iconSpinPause = el('icon-spin-pause');
+const iconSpinPlay = el('icon-spin-play');
 const btnQuality = el('btn-quality');
 const qualityLabel = el('quality-label');
+const btnSnapshot = el('btn-snapshot');
 const btnMute = el('btn-mute');
 const iconSoundOn = el('icon-sound-on');
 const iconSoundOff = el('icon-sound-off');
 const btnRestore = el('btn-restore');
-const btnToggleLayers = el('btn-toggle-layers');
 
 const timeLabelEl = el('time-label');
 const headlineEl = el('headline-text');
+const comboBadge = el('combo-badge');
+const healthBar = el('health-bar');
+const healthBarWrap = el('health-bar-wrap');
 const timelineSlider = el('timeline-slider');
+const btnOpenExplorer = el('btn-open-explorer');
+const explorerModal = el('explorer-modal');
 
 const layersPanel = el('layers-panel');
+const btnCloseLayers = el('btn-close-layers');
+const btnReopenLayers = el('btn-reopen-layers');
 const sheetHandle = el('sheet-handle');
 const popCounter = el('pop-counter');
 const fxBar = el('fx-bar');
@@ -49,10 +62,52 @@ const EYE_OFF = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" str
 
 const audio = new AudioEngine();
 let scene = null;
+let explorerInstance = null;
+let isExplorerOpen = false;
+let isHidden = document.hidden;
+
+function syncSpinButton(spinning) {
+  btnSpin.setAttribute('aria-pressed', String(spinning));
+  btnSpin.setAttribute('aria-label', spinning ? 'Pause auto-rotation' : 'Resume auto-rotation');
+  iconSpinPause.classList.toggle('is-hidden', !spinning);
+  iconSpinPlay.classList.toggle('is-hidden', spinning);
+}
+
+function setLayersOpen(open) {
+  layersPanel.classList.toggle('is-closed', !open);
+  btnReopenLayers.classList.toggle('is-hidden', open);
+  document.body.classList.toggle('layers-are-closed', !open);
+}
+
+function pauseRenderLoop() {
+  scene?.renderer.setAnimationLoop(null);
+}
+
+function resumeRenderLoop() {
+  if (isHidden || isExplorerOpen || !scene) return;
+  lastTs = performance.now();
+  scene.renderer.setAnimationLoop(frame);
+}
+
+async function openCityExplorer(city = EXPLORER_CITIES[0]) {
+  isExplorerOpen = true;
+  pauseRenderLoop(); // Free mobile GPU completely while Street View / MapLibre is open
+  if (!explorerInstance) {
+    const { StreetViewExplorer } = await import('./explorer.js');
+    explorerInstance = new StreetViewExplorer(explorerModal, {
+      onClose: () => {
+        isExplorerOpen = false;
+        resumeRenderLoop();
+      },
+      getStatus: () => sim.getActiveExplorerStatus()
+    });
+  }
+  await explorerInstance.open(city);
+}
 
 const sim = new RealitySim({
   onAction: (id, action) => {
-    if (action === 'delete') {
+    if (action === 'delete' || action === 'disaster') {
       audio.playDelete(id);
       scene?.triggerShockwave(id === 'moon');
     } else if (action === 'restore') {
@@ -61,18 +116,27 @@ const sim = new RealitySim({
       audio.playEndingChime();
     }
   },
+  onCombo: () => {
+    audio.playEndingChime();
+  },
   onStateChange: () => {
     renderLayersPanel();
     syncHeaderAndFx();
   }
 });
 
-scene = new PlanetScene(canvasRoot);
+scene = new PlanetScene(canvasRoot, {
+  onAutoRotateChange: (spinning) => syncSpinButton(spinning),
+  onCityDoubleClick: (city) => openCityExplorer(city)
+});
 qualityLabel.textContent = scene.quality.toUpperCase();
+syncSpinButton(scene.autoRotate);
 
-// Start tablet/mobile drawer cleanly open on mobile bottom half or toggleable on tablet
-if (window.innerWidth >= 768 && window.innerWidth < 1024) {
-  layersPanel.classList.add('is-collapsed');
+// On mobile (< 768px) and tablet (768–1023px), default Layers panel CLOSED so globe fills the screen
+if (window.innerWidth < 1024) {
+  setLayersOpen(false);
+} else {
+  setLayersOpen(true);
 }
 
 function formatPop(planet, num) {
@@ -82,13 +146,12 @@ function formatPop(planet, num) {
 function syncHeaderAndFx() {
   btnEarth.classList.toggle('is-active', sim.planet === 'earth');
   btnMars.classList.toggle('is-active', sim.planet === 'mars');
-
   const sel = sim.getLayer(sim.selectedLayerId);
   if (sel) {
     fxLayerName.textContent = `${sel.label} · INTENSITY`;
-    const pct = Math.round((sel.visible ? sel.opacity : 0) * 100);
-    fxSlider.value = String(sel.visible ? sel.opacity : 0);
-    fxVal.textContent = `${pct}%`;
+    const activeVal = sel.isDisaster ? (sel.visible ? sel.opacity : 0) : (sel.visible ? sel.opacity : 0);
+    fxSlider.value = String(activeVal);
+    fxVal.textContent = `${Math.round(activeVal * 100)}%`;
   }
 }
 
@@ -113,13 +176,15 @@ function renderLayersPanel() {
     if (group.collapsible && !sim.peopleExpanded) return;
 
     items.forEach((layer) => {
+      const isDisasterOn = layer.isDisaster && layer.visible;
+      const isDeleted = !layer.isDisaster && !layer.visible;
       const row = document.createElement('div');
-      row.className = `layer-row${layer.id === sim.selectedLayerId ? ' is-selected' : ''}${!layer.visible ? ' is-deleted' : ''}${group.id === 'people' ? ' is-nested' : ''}`;
+      row.className = `layer-row${layer.id === sim.selectedLayerId ? ' is-selected' : ''}${isDeleted ? ' is-deleted' : ''}${isDisasterOn ? ' is-disaster-active' : ''}${group.id === 'people' ? ' is-nested' : ''}`;
 
       const eye = document.createElement('button');
       eye.type = 'button';
-      eye.className = `eye-btn${!layer.visible ? ' is-off' : ''}`;
-      eye.ariaLabel = `Toggle ${layer.label}`;
+      eye.className = `eye-btn${layer.isDisaster ? (layer.visible ? '' : ' is-off') : (!layer.visible ? ' is-off' : '')}`;
+      eye.setAttribute('aria-label', `Toggle ${layer.label}`);
       eye.innerHTML = layer.visible ? EYE_ON : EYE_OFF;
       eye.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -137,30 +202,41 @@ function renderLayersPanel() {
 
       const pct = document.createElement('span');
       pct.className = 'layer-pct';
-      pct.textContent = layer.visible ? `${Math.round(layer.opacity * 100)}%` : 'OFF';
+      pct.textContent = layer.isDisaster
+        ? (layer.visible ? 'ACTIVE' : 'OFF')
+        : (layer.visible ? `${Math.round(layer.opacity * 100)}%` : 'OFF');
 
       row.append(eye, thumb, name, pct);
-      row.addEventListener('click', () => sim.selectLayer(layer.id));
+      row.addEventListener('click', () => {
+        if (layer.id === 'cities') {
+          openCityExplorer(EXPLORER_CITIES[0]);
+        } else {
+          sim.selectLayer(layer.id);
+        }
+      });
       layersList.appendChild(row);
     });
+
+    if (group.id === 'people') {
+      const expBtn = document.createElement('button');
+      expBtn.type = 'button';
+      expBtn.className = 'explore-inline-btn';
+      expBtn.textContent = 'EXPLORE STREET VIEW / 3D CITIES';
+      expBtn.addEventListener('click', () => openCityExplorer(EXPLORER_CITIES[0]));
+      layersList.appendChild(expBtn);
+    }
   });
 }
 
-// Initial paint
 renderLayersPanel();
 syncHeaderAndFx();
 
-// Planet toggles
-btnEarth.addEventListener('click', () => {
-  audio.unlock();
-  sim.setPlanet('earth');
-});
-btnMars.addEventListener('click', () => {
-  audio.unlock();
-  sim.setPlanet('mars');
-});
+// Planet & Spin controls
+btnEarth.addEventListener('click', () => { audio.unlock(); sim.setPlanet('earth'); });
+btnMars.addEventListener('click', () => { audio.unlock(); sim.setPlanet('mars'); });
+btnSpin.addEventListener('click', () => scene.toggleAutoRotate());
 
-// Quality Tier cycle (LOW -> BALANCED -> ULTRA)
+// Quality tier cycle
 const TIERS = ['low', 'balanced', 'ultra'];
 btnQuality.addEventListener('click', () => {
   const next = TIERS[(TIERS.indexOf(scene.quality) + 1) % TIERS.length];
@@ -168,7 +244,16 @@ btnQuality.addEventListener('click', () => {
   qualityLabel.textContent = next.toUpperCase();
 });
 
-// Mute & Restore
+// Snapshot PNG export
+btnSnapshot.addEventListener('click', () => {
+  const url = scene.capturePNG();
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `no-more-${sim.planet}-${Date.now()}.png`;
+  a.click();
+});
+
+// Audio mute & Restore
 btnMute.addEventListener('click', () => {
   const muted = audio.toggleMute();
   btnMute.setAttribute('aria-pressed', String(muted));
@@ -181,9 +266,13 @@ btnRestore.addEventListener('click', () => {
   scene.reset();
 });
 
-// Drawer / Bottom Sheet collapse
-btnToggleLayers.addEventListener('click', () => layersPanel.classList.toggle('is-collapsed'));
-sheetHandle.addEventListener('click', () => layersPanel.classList.toggle('is-collapsed'));
+// Closeable / collapsible Layers panel
+btnCloseLayers.addEventListener('click', () => setLayersOpen(false));
+btnReopenLayers.addEventListener('click', () => setLayersOpen(true));
+sheetHandle.addEventListener('click', () => setLayersOpen(layersPanel.classList.contains('is-closed')));
+
+// Street View Explorer button
+btnOpenExplorer.addEventListener('click', () => openCityExplorer(EXPLORER_CITIES[0]));
 
 // fx intensity slider
 btnFx.addEventListener('click', () => {
@@ -191,8 +280,7 @@ btnFx.addEventListener('click', () => {
   btnFx.classList.toggle('is-active', !hidden);
 });
 fxSlider.addEventListener('input', (e) => {
-  const val = parseFloat(e.target.value);
-  sim.setLayerOpacity(sim.selectedLayerId, val);
+  sim.setLayerOpacity(sim.selectedLayerId, parseFloat(e.target.value));
 });
 
 // Custom layer creator (+)
@@ -209,54 +297,47 @@ customForm.addEventListener('submit', (e) => {
     customForm.classList.add('is-hidden');
   }
 });
+btnTrash.addEventListener('click', () => { audio.unlock(); sim.deleteSelected(); });
+timelineSlider.addEventListener('input', (e) => sim.setTimeNorm(parseFloat(e.target.value)));
 
-// Trash selected layer
-btnTrash.addEventListener('click', () => {
-  audio.unlock();
-  sim.deleteSelected();
-});
-
-// Timeline Scrubber
-timelineSlider.addEventListener('input', (e) => {
-  sim.setTimeNorm(parseFloat(e.target.value));
-});
-
-// Scenario Presets
-document.querySelectorAll('.preset-chip').forEach((chip) => {
+// Presets
+document.querySelectorAll('.preset-chip[data-preset]').forEach((chip) => {
   chip.addEventListener('click', () => {
     audio.unlock();
     sim.applyPreset(chip.dataset.preset);
   });
 });
 
-// Creative Editor Toolbar Pill
+// Editor toolbar pill
 document.querySelectorAll('.tool-btn[data-tool]').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.tool-btn[data-tool]').forEach((b) => b.classList.remove('is-active'));
     btn.classList.add('is-active');
     const tool = btn.dataset.tool;
     scene.setTool(tool);
-    if (tool === 'eraser') {
-      audio.unlock();
-      sim.deleteSelected();
-    } else if (tool === 'brush') {
+    if (tool === 'eraser') { audio.unlock(); sim.deleteSelected(); }
+    else if (tool === 'brush') {
       audio.unlock();
       const l = sim.getLayer(sim.selectedLayerId);
       if (l && !l.visible) sim.toggleLayer(l.id);
     }
   });
 });
-btnUndo.addEventListener('click', () => {
-  audio.unlock();
-  sim.undo();
-});
+btnUndo.addEventListener('click', () => { audio.unlock(); sim.undo(); });
 btnZoomIn.addEventListener('click', () => scene.zoomStep(-0.55));
 btnZoomOut.addEventListener('click', () => scene.zoomStep(0.55));
 
-// Keyboard shortcuts
+// Keyboard shortcuts (Space = spin/pause, Ctrl+Z = undo, R = restore, M = mute, Esc = close Explorer)
 window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && isExplorerOpen) {
+    explorerInstance?.close();
+    return;
+  }
   if (e.target.tagName === 'INPUT') return;
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+  if (e.code === 'Space') {
+    e.preventDefault();
+    scene.toggleAutoRotate();
+  } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
     e.preventDefault();
     sim.undo();
   } else if (e.key.toLowerCase() === 'r') {
@@ -267,35 +348,36 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// Dirty-checked throttled HUD updates (~12 Hz)
-const lastUI = { time: '', head: '', pop: '', slider: -1 };
+// Dirty-checked throttled HUD updates (~10 Hz)
+const lastUI = { time: '', head: '', pop: '', slider: -1, health: -1, combo: '' };
 function syncHUD(snap) {
-  if (snap.timeLabel !== lastUI.time) {
-    lastUI.time = snap.timeLabel;
-    timeLabelEl.textContent = snap.timeLabel;
-  }
-  if (snap.headline !== lastUI.head) {
-    lastUI.head = snap.headline;
-    headlineEl.textContent = snap.headline;
-  }
+  if (snap.timeLabel !== lastUI.time) { lastUI.time = snap.timeLabel; timeLabelEl.textContent = snap.timeLabel; }
+  if (snap.headline !== lastUI.head) { lastUI.head = snap.headline; headlineEl.textContent = snap.headline; }
   const popStr = formatPop(snap.planet, snap.population);
-  if (popStr !== lastUI.pop) {
-    lastUI.pop = popStr;
-    popCounter.textContent = popStr;
-  }
+  if (popStr !== lastUI.pop) { lastUI.pop = popStr; popCounter.textContent = popStr; }
   if (Math.abs(snap.timeNorm - lastUI.slider) > 0.004) {
     lastUI.slider = snap.timeNorm;
     timelineSlider.value = String(snap.timeNorm.toFixed(3));
   }
+  const hPct = Math.round(snap.stability * 100);
+  if (hPct !== lastUI.health) {
+    lastUI.health = hPct;
+    healthBar.style.width = `${hPct}%`;
+    healthBar.style.backgroundColor = hPct <= 28 ? '#ef4444' : hPct <= 65 ? '#f59e0b' : '#3b82f6';
+    healthBarWrap.setAttribute('aria-valuenow', String(hPct));
+  }
+  const comboStr = snap.activeCombo ? `COMBO · ${snap.activeCombo.title.toUpperCase()}` : '';
+  if (comboStr !== lastUI.combo) {
+    lastUI.combo = comboStr;
+    comboBadge.textContent = comboStr;
+    comboBadge.classList.toggle('is-hidden', !comboStr);
+  }
 }
 
-// Frame-rate independent animation loop w/ visibility pause
 let lastTs = performance.now();
 let hudAccum = 0;
-let hidden = document.hidden;
-
 function frame(ts) {
-  if (hidden) return;
+  if (isHidden || isExplorerOpen) return;
   const now = typeof ts === 'number' ? ts : performance.now();
   const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
   lastTs = now;
@@ -304,26 +386,23 @@ function frame(ts) {
   scene.update(snap, dt);
 
   hudAccum += dt;
-  if (hudAccum >= 0.082) {
+  if (hudAccum >= 0.1) { // ~10 Hz HUD throttle
     hudAccum = 0;
     syncHUD(snap);
   }
 }
 
 document.addEventListener('visibilitychange', () => {
-  hidden = document.hidden;
-  if (hidden) {
-    scene.renderer.setAnimationLoop(null);
-  } else {
-    lastTs = performance.now();
-    scene.renderer.setAnimationLoop(frame);
-  }
+  isHidden = document.hidden;
+  if (isHidden) pauseRenderLoop();
+  else resumeRenderLoop();
 });
 
-if (!hidden) scene.renderer.setAnimationLoop(frame);
+resumeRenderLoop();
 
 window.__NO_MORE__ = {
   sim,
   scene,
-  getPerfReport: () => scene.getPerfReport()
+  getPerfReport: () => scene.getPerfReport(),
+  openExplorer: openCityExplorer
 };

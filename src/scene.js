@@ -30,6 +30,7 @@ import {
   CINEMA_PASS_SHADER
 } from './shaders.js';
 import { VFXSystem } from './vfx.js';
+import { EXPLORER_CITIES } from './sim.js';
 
 function createPlaceholderTexture() {
   const data = new Uint8Array([0, 0, 0, 255]);
@@ -42,15 +43,17 @@ export function detectQualityTier() {
   if (typeof window === 'undefined') return 'balanced';
   const isSmall = window.innerWidth < 768;
   const isMobileUA = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent || '');
+  const lowCores = (navigator.hardwareConcurrency || 8) <= 4;
   const lowMem = (navigator.deviceMemory || 8) <= 4;
-  if (isSmall && (isMobileUA || lowMem)) return 'low';
-  if (isMobileUA || lowMem) return 'balanced';
+  if (isSmall || (isMobileUA && (lowCores || lowMem))) return 'low';
+  if (isMobileUA || lowCores || lowMem) return 'balanced';
   return 'ultra';
 }
 
 export class PlanetScene {
-  constructor(container) {
+  constructor(container, callbacks = {}) {
     this.container = container;
+    this.callbacks = callbacks;
     this.width = container.clientWidth || window.innerWidth;
     this.height = container.clientHeight || window.innerHeight;
 
@@ -58,7 +61,6 @@ export class PlanetScene {
     this.scene.background = new THREE.Color('#020408');
 
     this.camera = new THREE.PerspectiveCamera(38, this.width / this.height, 0.1, 140);
-    // Clean dramatic side-key sun angle showing continents, Atlantic ridge, and golden night cities
     this.baseSunDir = new THREE.Vector3(4.6, 1.4, 2.35).normalize();
 
     this.renderer = new THREE.WebGLRenderer({
@@ -82,11 +84,15 @@ export class PlanetScene {
     this.loader = new THREE.TextureLoader();
     this.loadedTextures = [];
 
+    this.autoRotate = true;
     this.earthSpin = 0.35;
     this.moonAngle = 2.05;
-    this.planetMix = 0; // 0 = Earth, 1 = Mars
+    this.planetMix = 0;
     this.activeTool = 'move';
     this.moonPos = new THREE.Vector3();
+    this._raycaster = new THREE.Raycaster();
+    this._ndc = new THREE.Vector2();
+    this._hitLocal = new THREE.Vector3();
 
     this._initPostProcessing();
     this._initStarfield();
@@ -219,8 +225,10 @@ export class PlanetScene {
     this.planetSpinGroup = new THREE.Group();
     this.planetTiltGroup.add(this.planetSpinGroup);
 
-    // EARTH
-    const earthGeo = new THREE.SphereGeometry(1.0, 128, 128);
+    // EARTH (48x32 on LOW mobile tier for ultra-fast vertex rate)
+    const segW = this.quality === 'low' ? 48 : 128;
+    const segH = this.quality === 'low' ? 32 : 96;
+    const earthGeo = new THREE.SphereGeometry(1.0, segW, segH);
     this.earthUniforms = {
       uDayMap: { value: this.placeholderTex },
       uNightMap: { value: this.placeholderTex },
@@ -238,9 +246,17 @@ export class PlanetScene {
       uDesert: { value: 0 },
       uAtmosphere: { value: 1 },
       uColdMissing: { value: 0 },
+      uRotationLocked: { value: 0 },
+      uMagnetoMissing: { value: 0 },
       uCityLights: { value: 1 },
       uMissiles: { value: 0 },
-      uPeaceGlow: { value: 0 }
+      uPeaceGlow: { value: 0 },
+      uAsteroid: { value: 0 },
+      uSupervolcano: { value: 0 },
+      uMegatsunami: { value: 0 },
+      uIceAge: { value: 0 },
+      uOxygenCollapse: { value: 0 },
+      uImpactFlash: { value: 0 }
     };
     this.earthMesh = new THREE.Mesh(
       earthGeo,
@@ -253,7 +269,7 @@ export class PlanetScene {
     this.planetSpinGroup.add(this.earthMesh);
 
     // EARTH CLOUDS
-    const cloudGeo = new THREE.SphereGeometry(1.0, 96, 96);
+    const cloudGeo = new THREE.SphereGeometry(1.0, this.quality === 'low' ? 40 : 88, this.quality === 'low' ? 28 : 64);
     this.cloudUniforms = {
       uCloudMap: { value: this.placeholderTex },
       uHasCloudMap: { value: 0 },
@@ -274,7 +290,7 @@ export class PlanetScene {
     this.planetSpinGroup.add(this.cloudMesh);
 
     // MARS
-    const marsGeo = new THREE.SphereGeometry(1.0, 96, 96);
+    const marsGeo = new THREE.SphereGeometry(1.0, this.quality === 'low' ? 48 : 96, this.quality === 'low' ? 32 : 72);
     this.marsUniforms = {
       uMarsMap: { value: this.placeholderTex },
       uMarsBump: { value: this.placeholderTex },
@@ -295,12 +311,14 @@ export class PlanetScene {
     this.planetSpinGroup.add(this.marsMesh);
 
     // Seamless Rayleigh Atmosphere Limb Halo (Earth blue <-> Mars dusty amber)
-    const atmoGeo = new THREE.SphereGeometry(1.15, 72, 72);
+    const atmoGeo = new THREE.SphereGeometry(1.15, 64, 48);
     this.atmoUniforms = {
       uSunDir: { value: this.baseSunDir.clone() },
       uAtmosphere: { value: 1 },
       uIsMars: { value: 0 },
-      uDesert: { value: 0 }
+      uDesert: { value: 0 },
+      uOxygenCollapse: { value: 0 },
+      uMagnetoMissing: { value: 0 }
     };
     this.atmoMesh = new THREE.Mesh(
       atmoGeo,
@@ -428,10 +446,36 @@ export class PlanetScene {
       dom.setPointerCapture(e.pointerId);
       if (this.pointers.size === 1) {
         this.isDragging = true;
+        if (this.autoRotate) {
+          this.autoRotate = false;
+          this.callbacks.onAutoRotateChange?.(false);
+        }
         dom.style.cursor = this.activeTool === 'eraser' ? 'crosshair' : 'grabbing';
       } else if (this.pointers.size === 2) {
         const pts = Array.from(this.pointers.values());
         this.lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      }
+    });
+
+    dom.addEventListener('dblclick', (e) => {
+      if (!this.earthMesh.visible) return;
+      const rect = dom.getBoundingClientRect();
+      this._ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+      this._raycaster.setFromCamera(this._ndc, this.camera);
+      const hits = this._raycaster.intersectObject(this.earthMesh, false);
+      if (hits.length > 0) {
+        this._hitLocal.copy(hits[0].point);
+        this.earthMesh.worldToLocal(this._hitLocal).normalize();
+        const lat = Math.asin(THREE.MathUtils.clamp(this._hitLocal.y, -1, 1)) * (180 / Math.PI);
+        const lng = Math.atan2(this._hitLocal.z, -this._hitLocal.x) * (180 / Math.PI) - 180;
+        const normLng = ((lng + 540) % 360) - 180;
+        let nearest = EXPLORER_CITIES[0];
+        let bestD = Infinity;
+        for (const c of EXPLORER_CITIES) {
+          const d = Math.hypot(c.lat - lat, c.lng - normLng);
+          if (d < bestD) { bestD = d; nearest = c; }
+        }
+        this.callbacks.onCityDoubleClick?.(nearest);
       }
     });
 
@@ -477,9 +521,23 @@ export class PlanetScene {
   }
 
   _defaultRadius() {
-    if (this.width < 768) return 4.95; // Portrait framing above bottom sheet
+    if (this.width < 768) return 4.95;
     if (this.width < 1024) return 4.45;
     return 4.05;
+  }
+
+  setAutoRotate(enabled) {
+    this.autoRotate = Boolean(enabled);
+    this.callbacks.onAutoRotateChange?.(this.autoRotate);
+  }
+
+  toggleAutoRotate() {
+    this.setAutoRotate(!this.autoRotate);
+    return this.autoRotate;
+  }
+
+  capturePNG() {
+    return this.renderer.domElement.toDataURL('image/png');
   }
 
   setTool(tool) {
@@ -526,7 +584,6 @@ export class PlanetScene {
   update(snapshot, dt) {
     const { planet, smooth, pulses, simTime } = snapshot;
 
-    // Smooth Earth <-> Mars transition
     const isMarsTarget = planet === 'mars' ? 1 : 0;
     this.planetMix = THREE.MathUtils.lerp(this.planetMix, isMarsTarget, 1 - Math.exp(-3.6 * dt));
     const showMars = this.planetMix > 0.5;
@@ -535,15 +592,16 @@ export class PlanetScene {
     this.marsMesh.visible = showMars;
     this.moonPivot.visible = !showMars && smooth.moonMissing < 0.96;
 
-    // Gentle tactile pop scale on planet swap
     const swapScale = 1.0 - Math.abs(Math.sin(this.planetMix * Math.PI)) * 0.14;
     this.planetSpinGroup.scale.setScalar(swapScale);
 
-    // Calm slow rotation + Moon wobble when deleted
-    this.earthSpin += dt * 0.042;
-    this.moonAngle += dt * 0.1;
+    // Honor Auto-Rotate Play/Pause AND ROTATION layer lock cleanly
+    if (this.autoRotate) {
+      this.earthSpin += dt * 0.042 * (1.0 - (smooth.rotationLocked || 0));
+      this.moonAngle += dt * 0.1;
+    }
     this.planetSpinGroup.rotation.y = this.earthSpin;
-    this.cloudMesh.rotation.y += dt * 0.012;
+    this.cloudMesh.rotation.y += dt * (this.autoRotate ? 0.012 : 0.0);
     this.planetTiltGroup.rotation.z = THREE.MathUtils.degToRad(23.4 + Math.sin(simTime * 1.9) * smooth.moonMissing * 24.0);
     this._updateMoonPos(this.moonAngle);
 
@@ -553,29 +611,35 @@ export class PlanetScene {
     this.earthUniforms.uDesert.value = smooth.desert;
     this.earthUniforms.uAtmosphere.value = smooth.atmosphere;
     this.earthUniforms.uColdMissing.value = smooth.coldMissing;
+    this.earthUniforms.uRotationLocked.value = smooth.rotationLocked || 0;
+    this.earthUniforms.uMagnetoMissing.value = smooth.magnetoMissing || 0;
     this.earthUniforms.uCityLights.value = smooth.cityLights;
     this.earthUniforms.uMissiles.value = smooth.missiles;
     this.earthUniforms.uPeaceGlow.value = smooth.peaceGlow;
+    this.earthUniforms.uAsteroid.value = smooth.asteroid || 0;
+    this.earthUniforms.uSupervolcano.value = smooth.supervolcano || 0;
+    this.earthUniforms.uMegatsunami.value = smooth.megatsunami || 0;
+    this.earthUniforms.uIceAge.value = smooth.iceAge || 0;
+    this.earthUniforms.uOxygenCollapse.value = smooth.oxygenCollapse || 0;
+    this.earthUniforms.uImpactFlash.value = pulses.impactFlash || 0;
 
     // Clouds & Mars
     this.cloudUniforms.uCloudAlpha.value = smooth.clouds * (1.0 - smooth.oceanDrain * 0.65);
     this.cloudUniforms.uAtmosphere.value = smooth.atmosphere;
     this.marsUniforms.uMarsCities.value = smooth.marsCities;
 
-    // Atmosphere (Earth blue <-> Mars amber)
+    // Atmosphere (Earth blue <-> Mars amber, Oxygen haze, Solar/Reversal aurora)
     this.atmoUniforms.uAtmosphere.value = smooth.atmosphere;
     this.atmoUniforms.uIsMars.value = showMars ? 1.0 : 0.0;
     this.atmoUniforms.uDesert.value = smooth.desert;
+    this.atmoUniforms.uOxygenCollapse.value = smooth.oxygenCollapse || 0;
+    this.atmoUniforms.uMagnetoMissing.value = smooth.magnetoMissing || 0;
 
-    // Moon
     this.moonUniforms.uFracture.value = smooth.moonMissing;
-
-    // Stars
     this.starUniforms.uTime.value = simTime;
 
-    // Camera orbit inertia
-    if (!this.isDragging) {
-      this.spherical.theta += dt * 0.014;
+    if (!this.isDragging && this.autoRotate) {
+      this.spherical.theta += dt * 0.012;
     }
     this.spherical.theta += this.vel.theta;
     this.spherical.phi = THREE.MathUtils.clamp(this.spherical.phi + this.vel.phi, 0.25, Math.PI - 0.25);

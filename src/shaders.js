@@ -143,9 +143,17 @@ uniform float uOceanDrain;
 uniform float uDesert;
 uniform float uAtmosphere;
 uniform float uColdMissing;
+uniform float uRotationLocked;
+uniform float uMagnetoMissing;
 uniform float uCityLights;
 uniform float uMissiles;
 uniform float uPeaceGlow;
+uniform float uAsteroid;
+uniform float uSupervolcano;
+uniform float uMegatsunami;
+uniform float uIceAge;
+uniform float uOxygenCollapse;
+uniform float uImpactFlash;
 
 varying vec2 vUv;
 varying vec3 vObjPos;
@@ -232,13 +240,27 @@ void main() {
     albedo = mix(albedo, vec3(0.18, 0.16, 0.15), poleIce * uColdMissing * 0.88);
   }
 
+  // ICE AGE: rapid polar ice sheets surging toward equator
+  if (uIceAge > 0.01) {
+    float iceFront = mix(0.85, 0.08, uIceAge);
+    float sheet = smoothstep(iceFront - 0.14, iceFront + 0.10, lat + fbm(n * 4.5) * 0.12);
+    albedo = mix(albedo, vec3(0.62, 0.72, 0.82), sheet * uIceAge * 0.92);
+  }
+
+  // SUPERVOLCANO: dark continental ash veil + cooling dim
+  if (uSupervolcano > 0.01) {
+    float ash = smoothstep(0.22, 0.78, fbm(n * 4.2 + vec3(uTime * 0.04, 0.0, 0.0)) * 0.5 + 0.5);
+    albedo = mix(albedo, vec3(0.09, 0.085, 0.08), ash * uSupervolcano * 0.78);
+  }
+
   // Peace Mode subtle vibrant recovery
   if (uPeaceGlow > 0.05) {
     albedo = mix(albedo, albedo * vec3(0.95, 1.12, 0.98), uPeaceGlow * (1.0 - waterMask) * 0.45);
   }
 
   // Crisp directional sunlight, true pitch-black night hemisphere
-  vec3 sunColor = vec3(1.0, 0.975, 0.935) * 1.46;
+  float dimVolcano = mix(1.0, 0.56, uSupervolcano);
+  vec3 sunColor = vec3(1.0, 0.975, 0.935) * 1.46 * dimVolcano;
   vec3 lit = albedo * (0.004 + sunColor * litAmt);
 
   // Delicate amber dusk kiss along terminator
@@ -252,15 +274,31 @@ void main() {
     lit += vec3(1.0, 0.96, 0.90) * (specBroad + specTight) * drainMask * smoothstep(-0.04, 0.22, macroDotL);
   }
 
-  // Subtle blue Rayleigh limb scatter across sunlit edge
+  // MEGATSUNAMI: expanding ocean ripple ring from Atlantic impact point
+  if (uMegatsunami > 0.02 && drainMask > 0.05) {
+    float d = length(n - normalize(vec3(0.82, 0.28, 0.5)));
+    float wavePos = fract(uTime * 0.28) * 2.4;
+    float ring = exp(-pow((d - wavePos) / 0.06, 2.0)) * (1.0 - wavePos / 2.5);
+    lit += vec3(0.32, 0.72, 1.0) * ring * drainMask * uMegatsunami * 1.4;
+  }
+
+  // Subtle blue Rayleigh limb scatter across sunlit edge (shifts hazy amber on Oxygen Collapse)
   float limb = pow(max(1.0 - max(dot(macroN, V), 0.0), 0.0), 3.6);
-  vec3 scatterCol = mix(vec3(0.18, 0.48, 1.0), vec3(0.92, 0.42, 0.18), uDesert * 0.65);
+  vec3 scatterCol = mix(vec3(0.18, 0.48, 1.0), vec3(0.92, 0.42, 0.18), clamp(uDesert * 0.65 + uOxygenCollapse * 0.85, 0.0, 1.0));
   lit += scatterCol * limb * smoothstep(-0.2, 0.42, macroDotL) * uAtmosphere * 0.36;
 
-  // --- Emissive Channels ---
+  // ROTATION LOCKED: frozen crystalline night vs glowing molten magma day
   vec3 emissive = vec3(0.0);
+  if (uRotationLocked > 0.02) {
+    float darkSide = smoothstep(0.06, -0.06, macroDotL);
+    float daySide = smoothstep(-0.06, 0.06, macroDotL);
+    float facet = ridged(n * 14.0);
+    lit = mix(lit, mix(vec3(0.28, 0.52, 0.78), vec3(0.72, 0.84, 0.94), facet) * (0.16 + limb * 0.65), darkSide * uRotationLocked * 0.85);
+    float crack = smoothstep(0.62, 0.9, ridged(n * 7.2));
+    emissive += mix(vec3(0.95, 0.16, 0.04), vec3(1.0, 0.78, 0.24), crack) * crack * daySide * uRotationLocked * 1.65;
+  }
 
-  // Real golden NASA city lights on dark night hemisphere
+  // Real golden NASA city lights on dark night hemisphere (shut off by EMP BLACKOUT)
   float nightMask = smoothstep(0.04, -0.18, macroDotL);
   if (nightMask > 0.01 && uCityLights > 0.01 && uHasNightMap > 0.5) {
     vec3 rawNight = texture2D(uNightMap, vUv).rgb;
@@ -268,6 +306,23 @@ void main() {
     float cityMask = smoothstep(0.05, 0.38, nl);
     vec3 golden = mix(vec3(1.0, 0.62, 0.20), vec3(1.0, 0.90, 0.64), cityMask);
     emissive += golden * cityMask * pow(max(nl, 0.0), 0.68) * 2.55 * nightMask * uCityLights * (1.0 - waterMask * 0.4);
+  }
+
+  // ASTEROID IMPACT crater flash & glowing ejecta scar
+  if (uAsteroid > 0.02 || uImpactFlash > 0.01) {
+    vec3 hitPt = normalize(vec3(0.76, 0.35, 0.54));
+    float hd = length(n - hitPt);
+    float crater = exp(-pow(hd / 0.12, 2.0));
+    float ring = exp(-pow((hd - 0.18) / 0.04, 2.0));
+    emissive += vec3(1.0, 0.56, 0.16) * (crater * (1.8 + uImpactFlash * 3.2) + ring * 0.85) * max(uAsteroid, uImpactFlash);
+  }
+
+  // SOLAR FLARE / MAGNETIC REVERSAL / MAGNETIC FIELD deleted: emerald & electric-blue auroras
+  if (uMagnetoMissing > 0.04) {
+    float ribbon = sin(n.x * 14.0 + uTime * 2.8) * cos(n.z * 11.0 - uTime * 1.9);
+    float aurMask = smoothstep(0.2, 0.85, abs(ribbon)) * smoothstep(-0.2, 0.6, lat + uMagnetoMissing * 0.35);
+    vec3 aurCol = mix(vec3(0.06, 0.92, 0.58), vec3(0.18, 0.50, 1.0), 0.5 + 0.5 * sin(n.y * 8.0 + uTime * 2.2));
+    emissive += aurCol * aurMask * uMagnetoMissing * (0.28 + nightMask * 0.45);
   }
 
   // Subtle warm nuclear/ballistic impact embers during Missile Launch sequence
@@ -281,6 +336,11 @@ void main() {
   if (uColdMissing > 0.02) {
     float v = smoothstep(0.72, 0.94, ridged(n * 6.5 - vec3(0.0, uTime * 0.05, 0.0)));
     emissive += vec3(0.95, 0.20, 0.12) * v * uColdMissing * 0.85;
+  }
+
+  // OXYGEN COLLAPSE subtle hazy amber atmosphere tint
+  if (uOxygenCollapse > 0.02) {
+    lit = mix(lit, lit * vec3(1.18, 0.86, 0.58) + vec3(0.08, 0.04, 0.01), uOxygenCollapse * 0.55);
   }
 
   gl_FragColor = vec4(lit + emissive, 1.0);
@@ -441,6 +501,8 @@ uniform vec3 uSunDir;
 uniform float uAtmosphere;
 uniform float uIsMars;
 uniform float uDesert;
+uniform float uOxygenCollapse;
+uniform float uMagnetoMissing;
 
 varying vec3 vWorldNormal;
 varying vec3 vWorldPos;
@@ -459,7 +521,8 @@ void main() {
 
   vec3 earthCol = mix(vec3(0.02, 0.04, 0.12), vec3(0.16, 0.46, 1.00), dayMix);
   earthCol = mix(earthCol, vec3(0.72, 0.36, 0.12), duskMix * 0.78);
-  earthCol = mix(earthCol, vec3(0.86, 0.56, 0.32), uDesert * 0.48 * dayMix);
+  earthCol = mix(earthCol, vec3(0.86, 0.56, 0.32), clamp(uDesert * 0.48 + uOxygenCollapse * 0.75, 0.0, 1.0) * dayMix);
+  earthCol = mix(earthCol, vec3(0.08, 0.88, 0.62), clamp(uMagnetoMissing, 0.0, 1.0) * 0.42);
 
   vec3 marsCol = mix(vec3(0.04, 0.02, 0.015), vec3(0.86, 0.44, 0.20), dayMix);
   marsCol = mix(marsCol, vec3(0.95, 0.58, 0.32), duskMix * 0.6);
