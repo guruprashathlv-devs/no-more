@@ -142,6 +142,8 @@ const zoomPipeline = new SeamlessZoomPipeline(
   disasterTint,
   mapAttribution,
   {
+    crackMap: scene.procedural.crackMap,
+    quality: scene.quality,
     onLocationChange: (lat, lng) => {
       scene.reticle.lat = lat;
       scene.reticle.lng = lng;
@@ -331,6 +333,7 @@ const TIERS = ['low', 'balanced', 'ultra'];
 btnQuality.addEventListener('click', () => {
   const next = TIERS[(TIERS.indexOf(scene.quality) + 1) % TIERS.length];
   scene.applyQualityTier(next);
+  zoomPipeline.setQuality(next);
   qualityLabel.textContent = next.toUpperCase();
 });
 
@@ -500,7 +503,8 @@ function frame(ts) {
     scene.reticle.lat,
     scene.reticle.lng,
     snap.planet,
-    snap.smooth
+    snap.smooth,
+    dt
   );
 
   hudAccum += dt;

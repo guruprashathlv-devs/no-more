@@ -30,6 +30,7 @@ import {
   CINEMA_PASS_SHADER
 } from './shaders.js';
 import { VFXSystem } from './vfx.js';
+import { createProceduralMaps } from './procedural.js';
 import { EXPLORER_CITIES } from './sim.js';
 
 function createPlaceholderTexture() {
@@ -106,15 +107,16 @@ export class PlanetScene {
     this.diveTheta = 1.48;
     this.divePhi = 1.38;
 
+    this.procedural = createProceduralMaps();
     this._initPostProcessing();
     this._initStarfield();
     this._initPlanets();
     this._initMoon();
     this._initCameraControls();
+    this.vfx = new VFXSystem(this.planetSpinGroup, this.scene, this.quality);
+    this.earthUniforms.uImpactCoords.value = this.vfx.impactCoords;
     this.applyQualityTier(this.quality);
     this._loadTextures();
-
-    this.vfx = new VFXSystem(this.planetSpinGroup, this.scene);
 
     // Optional lazy Higgsfield AI .glb prop hook (zero upfront cost)
     this.higgsfieldProps = new Map();
@@ -167,6 +169,7 @@ export class PlanetScene {
     if (this.starUniforms) {
       this.starUniforms.uPixelRatio.value = this.pixelRatio;
     }
+    this.vfx?.setQuality(this.quality);
   }
 
   _initStarfield() {
@@ -268,7 +271,15 @@ export class PlanetScene {
       uMegatsunami: { value: 0 },
       uIceAge: { value: 0 },
       uOxygenCollapse: { value: 0 },
-      uImpactFlash: { value: 0 }
+      uImpactFlash: { value: 0 },
+      uCrackMap: { value: this.procedural.crackMap },
+      uMicroNormal: { value: this.procedural.microNormal },
+      uCloudMap: { value: this.placeholderTex },
+      uHasCloudMap: { value: 0 },
+      uCloudAlpha: { value: 1 },
+      uCloudOffset: { value: 0 },
+      uCloseZoom: { value: 0 },
+      uImpactCoords: { value: Array.from({ length: 12 }, () => new THREE.Vector4(0, 1, 0, 0)) }
     };
     this.earthMesh = new THREE.Mesh(
       earthGeo,
@@ -287,7 +298,8 @@ export class PlanetScene {
       uHasCloudMap: { value: 0 },
       uSunDir: { value: this.baseSunDir.clone() },
       uCloudAlpha: { value: 1 },
-      uAtmosphere: { value: 1 }
+      uAtmosphere: { value: 1 },
+      uTime: { value: 0 }
     };
     this.cloudMesh = new THREE.Mesh(
       cloudGeo,
@@ -422,6 +434,8 @@ export class PlanetScene {
     this._loadTex('./textures/earth_clouds.jpg', true, (t) => {
       this.cloudUniforms.uCloudMap.value = t;
       this.cloudUniforms.uHasCloudMap.value = 1;
+      this.earthUniforms.uCloudMap.value = t;
+      this.earthUniforms.uHasCloudMap.value = 1;
     });
     this._loadTex('./textures/mars_map.jpg', true, (t) => {
       this.marsUniforms.uMarsMap.value = t;
@@ -690,10 +704,15 @@ export class PlanetScene {
     this.earthUniforms.uIceAge.value = smooth.iceAge || 0;
     this.earthUniforms.uOxygenCollapse.value = smooth.oxygenCollapse || 0;
     this.earthUniforms.uImpactFlash.value = pulses.impactFlash || 0;
+    const cloudAlpha = smooth.clouds * (1.0 - smooth.oceanDrain * 0.65);
+    this.earthUniforms.uCloudAlpha.value = cloudAlpha;
+    this.earthUniforms.uCloudOffset.value = this.cloudMesh.rotation.y / (Math.PI * 2);
+    this.earthUniforms.uCloseZoom.value = THREE.MathUtils.clamp((4500 - this.altitudeKm) / 3000, 0, 1);
 
     // Clouds & Mars
-    this.cloudUniforms.uCloudAlpha.value = smooth.clouds * (1.0 - smooth.oceanDrain * 0.65);
+    this.cloudUniforms.uCloudAlpha.value = cloudAlpha;
     this.cloudUniforms.uAtmosphere.value = smooth.atmosphere;
+    this.cloudUniforms.uTime.value = simTime;
     this.marsUniforms.uMarsCities.value = smooth.marsCities;
 
     // Atmosphere (Earth blue <-> Mars amber, Oxygen haze, Solar/Reversal aurora)
@@ -743,8 +762,9 @@ export class PlanetScene {
     let cy = r * Math.cos(this.spherical.phi);
     let cz = r * sinPhi * Math.cos(this.spherical.theta);
 
-    if (pulses.shake > 0.002) {
-      const amp = pulses.shake * 0.075;
+    const shakeAmt = (pulses.shake || 0) + (this.vfx.pendingShake || 0) * THREE.MathUtils.lerp(1.3, 0.35, THREE.MathUtils.clamp(this.altitudeKm / 10000, 0, 1));
+    if (shakeAmt > 0.002) {
+      const amp = shakeAmt * 0.068;
       cx += (Math.random() - 0.5) * amp;
       cy += (Math.random() - 0.5) * amp;
       cz += (Math.random() - 0.5) * amp;
@@ -784,6 +804,8 @@ export class PlanetScene {
     });
     this.loadedTextures.forEach((t) => t.dispose());
     this.loadedTextures.length = 0;
+    this.procedural?.crackMap?.dispose();
+    this.procedural?.microNormal?.dispose();
     this.placeholderTex?.dispose();
     this.composer?.renderTarget1?.dispose();
     this.composer?.renderTarget2?.dispose();

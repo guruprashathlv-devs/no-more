@@ -130,12 +130,16 @@ uniform sampler2D uNightMap;
 uniform sampler2D uNormalMap;
 uniform sampler2D uSpecMap;
 uniform sampler2D uBathyMap;
+uniform sampler2D uCrackMap;
+uniform sampler2D uMicroNormal;
+uniform sampler2D uCloudMap;
 
 uniform float uHasDayMap;
 uniform float uHasNightMap;
 uniform float uHasNormalMap;
 uniform float uHasSpecMap;
 uniform float uHasBathyMap;
+uniform float uHasCloudMap;
 
 uniform vec3 uSunDir;
 uniform float uTime;
@@ -154,6 +158,10 @@ uniform float uMegatsunami;
 uniform float uIceAge;
 uniform float uOxygenCollapse;
 uniform float uImpactFlash;
+uniform float uCloudAlpha;
+uniform float uCloudOffset;
+uniform float uCloseZoom;
+uniform vec4 uImpactCoords[12];
 
 varying vec2 vUv;
 varying vec3 vObjPos;
@@ -173,11 +181,15 @@ void main() {
   float waterMask = uHasSpecMap > 0.5 ? smoothstep(0.24, 0.72, texture2D(uSpecMap, vUv).r) : 0.0;
   float bathy = uHasBathyMap > 0.5 ? texture2D(uBathyMap, vUv).r : 0.5;
 
-  // Tangent-space relief (amplified smoothly when oceans drain to show Mid-Atlantic Ridge & trenches!)
+  // Tangent-space relief + close-zoom (< 800 km) procedural micro-detail normal relief
   vec3 N = macroN;
   if (uHasNormalMap > 0.5) {
     vec3 nm = texture2D(uNormalMap, vUv).xyz * 2.0 - 1.0;
     nm.xy *= mix(1.35, 2.0, uOceanDrain) * (1.0 - waterMask * 0.68);
+    if (uCloseZoom > 0.02) {
+      vec3 micro = texture2D(uMicroNormal, vUv * vec2(32.0, 16.0)).xyz * 2.0 - 1.0;
+      nm.xy += micro.xy * 0.55 * uCloseZoom * (1.0 - waterMask * (1.0 - uOceanDrain));
+    }
     N = normalize(vWorldTangent * nm.x + vWorldBitangent * nm.y + macroN * max(0.3, nm.z));
   }
 
@@ -187,17 +199,18 @@ void main() {
   float diffuse = smoothstep(-termSoft * 0.35, termSoft * 1.1, NdotL);
   float litAmt = diffuse * clamp(NdotL * 1.15 + 0.07, 0.0, 1.0);
 
-  // --- Bathymetric Ocean Drain (warm sandy shelves -> rocky ochre mid-ocean ridges -> deep trenches) ---
+  // --- Bathymetric Ocean Drain + Voronoi Cracked Clay / Salt-Flat Relief ---
   float seaHeight = fbm(n * 3.1 + vec3(1.4, -0.8, 2.2)) * 0.5 + 0.5;
   float seaRidge = ridged(n * 6.8 + vec3(-1.2, 0.7, 1.9));
   float seaDetail = ridged(n * 14.5 + vec3(0.4, 2.1, -1.6));
   float basin = clamp(bathy * 0.38 + seaHeight * 0.42 + seaRidge * 0.28, 0.0, 1.0);
 
+  vec4 crackTex = texture2D(uCrackMap, vUv * vec2(26.0, 13.0));
   if (uOceanDrain > 0.02 && waterMask > 0.1) {
     float rX = ridged((n + vec3(0.015, 0.0, 0.0)) * 6.8 + vec3(-1.2, 0.7, 1.9));
     float rY = ridged((n + vec3(0.0, 0.015, 0.0)) * 6.8 + vec3(-1.2, 0.7, 1.9));
     float bump = 1.65 * uOceanDrain * waterMask;
-    N = normalize(N + vWorldTangent * (seaRidge - rX) * bump + vWorldBitangent * (seaRidge - rY) * bump);
+    N = normalize(N + vWorldTangent * ((seaRidge - rX) * bump + (crackTex.r - 0.5) * 0.35 * uOceanDrain) + vWorldBitangent * (seaRidge - rY) * bump);
     NdotL = dot(N, L);
     diffuse = smoothstep(-termSoft * 0.35, termSoft * 1.1, NdotL);
     litAmt = diffuse * clamp(NdotL * 1.15 + 0.07, 0.0, 1.0);
@@ -206,7 +219,7 @@ void main() {
   float drainMask = clamp(waterMask * (1.0 - smoothstep(0.0, 1.0, uOceanDrain * 1.18 - basin * 0.18)), 0.0, 1.0);
   float exposedBed = waterMask * (1.0 - drainMask);
 
-  // Linear-space bathymetric palette (converts via ACESFilmic + sRGB to rich sandy gold, ochre rock & dark volcanic trenches)
+  // Linear-space bathymetric palette + cracked salt-flat fissures when drained
   vec3 deepTrench = vec3(0.024, 0.019, 0.016);
   vec3 abyssPlain = vec3(0.092, 0.066, 0.043);
   vec3 ridgeRock  = vec3(0.215, 0.148, 0.088);
@@ -214,6 +227,7 @@ void main() {
   vec3 seabedCol = mix(deepTrench, mix(abyssPlain, ridgeRock, smoothstep(0.26, 0.66, basin)), smoothstep(0.10, 0.44, basin));
   seabedCol = mix(seabedCol, shelfSand, smoothstep(0.56, 0.88, seaRidge * 0.55 + basin * 0.45));
   seabedCol *= 0.72 + seaDetail * 0.48;
+  seabedCol = mix(seabedCol, seabedCol * 0.34, crackTex.r * 0.68);
 
   vec3 albedo = mix(dayCol, seabedCol, exposedBed);
 
@@ -228,7 +242,6 @@ void main() {
     vec3 arid = mix(vec3(0.58, 0.44, 0.29), vec3(0.74, 0.62, 0.44), crack * 0.65);
     float land = 1.0 - drainMask;
     albedo = mix(albedo, arid, uDesert * land * 0.82);
-    // Subtle polar ice creep in ancient arid epoch
     float iceCreep = smoothstep(mix(0.84, 0.66, uDesert), 0.92, lat + fbm(n * 4.0) * 0.08);
     albedo = mix(albedo, vec3(0.88, 0.92, 0.96), iceCreep * uDesert * 0.78);
   }
@@ -258,10 +271,18 @@ void main() {
     albedo = mix(albedo, albedo * vec3(0.95, 1.12, 0.98), uPeaceGlow * (1.0 - waterMask) * 0.45);
   }
 
+  // Soft cloud shadows cast onto continents & ocean basins below
+  float cloudShadow = 1.0;
+  if (uHasCloudMap > 0.5 && uCloudAlpha > 0.04 && uAtmosphere > 0.04) {
+    vec2 shUv = vec2(fract(vUv.x - uCloudOffset + 0.0045), clamp(vUv.y - 0.003, 0.0, 1.0));
+    float cDens = texture2D(uCloudMap, shUv).r;
+    cloudShadow = 1.0 - smoothstep(0.28, 0.85, cDens) * 0.28 * uCloudAlpha * uAtmosphere;
+  }
+
   // Crisp directional sunlight, true pitch-black night hemisphere
   float dimVolcano = mix(1.0, 0.56, uSupervolcano);
   vec3 sunColor = vec3(1.0, 0.975, 0.935) * 1.46 * dimVolcano;
-  vec3 lit = albedo * (0.004 + sunColor * litAmt);
+  vec3 lit = albedo * (0.004 + sunColor * litAmt * cloudShadow);
 
   // Delicate amber dusk kiss along terminator
   float twilight = exp(-pow((macroDotL + 0.01) / 0.052, 2.0)) * uAtmosphere;
@@ -298,14 +319,15 @@ void main() {
     emissive += mix(vec3(0.95, 0.16, 0.04), vec3(1.0, 0.78, 0.24), crack) * crack * daySide * uRotationLocked * 1.65;
   }
 
-  // Real golden NASA city lights on dark night hemisphere (shut off by EMP BLACKOUT)
+  // Real golden NASA city lights with subtle twinkling flicker (cascade dark on EMP BLACKOUT)
   float nightMask = smoothstep(0.04, -0.18, macroDotL);
   if (nightMask > 0.01 && uCityLights > 0.01 && uHasNightMap > 0.5) {
     vec3 rawNight = texture2D(uNightMap, vUv).rgb;
     float nl = dot(rawNight, vec3(0.299, 0.587, 0.114));
     float cityMask = smoothstep(0.05, 0.38, nl);
+    float twinkle = 0.88 + 0.12 * sin(uTime * 3.8 + n.x * 165.0 + n.z * 145.0);
     vec3 golden = mix(vec3(1.0, 0.62, 0.20), vec3(1.0, 0.90, 0.64), cityMask);
-    emissive += golden * cityMask * pow(max(nl, 0.0), 0.68) * 2.55 * nightMask * uCityLights * (1.0 - waterMask * 0.4);
+    emissive += golden * cityMask * pow(max(nl, 0.0), 0.68) * 2.55 * twinkle * nightMask * uCityLights * (1.0 - waterMask * 0.4);
   }
 
   // ASTEROID IMPACT crater flash & glowing ejecta scar
@@ -315,6 +337,24 @@ void main() {
     float crater = exp(-pow(hd / 0.12, 2.0));
     float ring = exp(-pow((hd - 0.18) / 0.04, 2.0));
     emissive += vec3(1.0, 0.56, 0.16) * (crater * (1.8 + uImpactFlash * 3.2) + ring * 0.85) * max(uAsteroid, uImpactFlash);
+  }
+
+  // Live Missile Detonation Thermal Craters & Lasting Scorch Marks (cleared on RESTORE)
+  if (uMissiles > 0.01) {
+    for (int i = 0; i < 12; i++) {
+      vec4 ic = uImpactCoords[i];
+      if (ic.w > 0.01) {
+        float dist = length(n - ic.xyz);
+        if (dist < 0.14) {
+          float scorch = smoothstep(0.11, 0.015, dist) * ic.w;
+          float emberRim = exp(-pow((dist - 0.022) / 0.016, 2.0)) * ic.w;
+          float hotFlash = exp(-pow(dist / 0.032, 2.0)) * max(0.0, ic.w - 0.55) * 2.2;
+          float fissure = smoothstep(0.28, 0.82, crackTex.r) * scorch;
+          lit = mix(lit, vec3(0.018, 0.014, 0.012), scorch * 0.78);
+          emissive += vec3(1.0, 0.48, 0.10) * (emberRim * 1.45 + fissure * 1.9 + hotFlash * 3.1);
+        }
+      }
+    }
   }
 
   // SOLAR FLARE / MAGNETIC REVERSAL / MAGNETIC FIELD deleted: emerald & electric-blue auroras
@@ -460,6 +500,7 @@ uniform float uHasCloudMap;
 uniform vec3 uSunDir;
 uniform float uCloudAlpha;
 uniform float uAtmosphere;
+uniform float uTime;
 
 varying vec2 vUv;
 varying vec3 vWorldPos;
@@ -467,8 +508,11 @@ varying vec3 vWorldNormal;
 
 void main() {
   if (uCloudAlpha < 0.01 || uAtmosphere < 0.01) discard;
-  float raw = uHasCloudMap > 0.5 ? texture2D(uCloudMap, vUv).r : 0.0;
-  float alpha = pow(max(raw, 0.0), 1.35) * uCloudAlpha * uAtmosphere * 0.88;
+  float raw1 = uHasCloudMap > 0.5 ? texture2D(uCloudMap, vUv).r : 0.0;
+  vec2 driftUv = vec2(fract(vUv.x + uTime * 0.0042), clamp(vUv.y + sin(vUv.x * 12.56 + uTime * 0.18) * 0.008, 0.0, 1.0));
+  float raw2 = uHasCloudMap > 0.5 ? texture2D(uCloudMap, driftUv).r : 0.0;
+  float blended = mix(raw1, raw2, 0.34);
+  float alpha = pow(max(blended, 0.0), 1.32) * uCloudAlpha * uAtmosphere * 0.90;
   if (alpha < 0.015) discard;
 
   vec3 N = normalize(vWorldNormal);
@@ -476,11 +520,11 @@ void main() {
   vec3 V = normalize(cameraPosition - vWorldPos);
   float NdotL = dot(N, L);
   float sunLight = smoothstep(-0.16, 0.24, NdotL);
-  float backScatter = pow(max(dot(-V, L), 0.0), 4.0) * pow(max(1.0 - max(dot(N, V), 0.0), 0.0), 2.0);
+  float silverLine = pow(max(dot(-V, L), 0.0), 5.0) * pow(max(1.0 - max(dot(N, V), 0.0), 0.0), 1.8);
 
   vec3 col = mix(vec3(0.008, 0.012, 0.022), vec3(0.95, 0.97, 1.0), sunLight);
-  col += vec3(0.95, 0.97, 1.0) * backScatter * 0.85;
-  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.94));
+  col += vec3(1.0, 0.96, 0.90) * silverLine * 1.15;
+  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.95));
 }
 `;
 
@@ -633,6 +677,68 @@ void main() {
   float alpha = ring * fade * 0.42;
   if (alpha < 0.01) discard;
   gl_FragColor = vec4(uColor * (1.0 + ring * 0.5), alpha);
+}
+`;
+
+// Volumetric vertex-turbulent smoke/plasma ribbon for 3D ballistic missiles
+export const CONTRAIL_VERTEX = /* glsl */ `
+attribute vec3 aTrailInfo; // x = heat (0 smoke .. 1 incandescent plume), y = alpha, z = seed
+uniform float uTime;
+varying float vHeat;
+varying float vAlpha;
+
+void main() {
+  vHeat = aTrailInfo.x;
+  vAlpha = aTrailInfo.y;
+  vec3 pos = position;
+  // Subtle billowing smoke drift behind missile tip
+  float billow = (1.0 - vHeat) * 0.0085 * vAlpha;
+  pos.x += sin(uTime * 4.2 + aTrailInfo.z + pos.y * 18.0) * billow;
+  pos.y += cos(uTime * 3.7 + aTrailInfo.z * 1.4 + pos.z * 18.0) * billow;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+}
+`;
+
+export const CONTRAIL_FRAGMENT = /* glsl */ `
+uniform float uOpacity;
+varying float vHeat;
+varying float vAlpha;
+
+void main() {
+  float a = vAlpha * uOpacity;
+  if (a < 0.01) discard;
+  vec3 smoke = vec3(0.76, 0.78, 0.82);
+  vec3 flame = vec3(1.0, 0.68, 0.28);
+  vec3 tip = vec3(1.0, 0.96, 0.86);
+  vec3 col = mix(smoke, mix(flame, tip, smoothstep(0.68, 1.0, vHeat)), smoothstep(0.25, 0.85, vHeat));
+  gl_FragColor = vec4(col * (1.0 + vHeat * 1.1), a);
+}
+`;
+
+// Tangent-curved supersonic plasma shockwave rings for missile impacts
+export const SURFACE_RING_VERTEX = /* glsl */ `
+attribute float aLife;
+varying vec2 vUv;
+varying float vLife;
+void main() {
+  vUv = uv;
+  vLife = aLife;
+  gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+}
+`;
+
+export const SURFACE_RING_FRAGMENT = /* glsl */ `
+uniform float uOpacity;
+varying vec2 vUv;
+varying float vLife;
+void main() {
+  float d = length(vUv - 0.5) * 2.0;
+  float ring = exp(-pow((d - (0.18 + vLife * 0.78)) / 0.065, 2.0));
+  float fade = pow(max(1.0 - vLife, 0.0), 1.4);
+  float alpha = ring * fade * uOpacity * 0.88;
+  if (alpha < 0.01) discard;
+  vec3 col = mix(vec3(1.0, 0.42, 0.12), vec3(1.0, 0.90, 0.66), 1.0 - vLife);
+  gl_FragColor = vec4(col * 1.5, alpha);
 }
 `;
 

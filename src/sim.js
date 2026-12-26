@@ -12,7 +12,7 @@ export const EXPLORER_CITIES = [
   { id: 'paris', name: 'Paris', lat: 48.8566, lng: 2.3522 },
   { id: 'dubai', name: 'Dubai', lat: 25.2048, lng: 55.2708 },
   { id: 'mumbai', name: 'Mumbai', lat: 19.076, lng: 72.8777 },
-  { id: 'chennai', name: 'Chennai', lat: 13.0827, lng: 80.2707 },
+  { id: 'chennai', name: 'Chennai', lat: 13.05, lng: 80.2824 },
   { id: 'trichy', name: 'Tiruchirappalli', lat: 10.7905, lng: 78.7047 },
   { id: 'sydney', name: 'Sydney', lat: -33.8688, lng: 151.2093 },
   { id: 'cairo', name: 'Cairo', lat: 30.0444, lng: 31.2357 }

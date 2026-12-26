@@ -1,14 +1,14 @@
 /**
- * NO MORE v4 — Unified Seamless 3-Stage Zoom Pipeline (Zero Separate Popup Modal).
+ * NO MORE v5 — Unified Seamless 3-Stage Zoom Pipeline + Lazy StreetViewVFXOverlay.
  *
  * Stage 1 (Altitude > 1,500 km): Three.js Orbital Globe (handled by PlanetScene)
  * Stage 2 (1,500 km -> 120 m):   Google Photorealistic 3D Tiles (Map3DElement) if
  *                                VITE_GOOGLE_MAPS_API_KEY is configured, otherwise
  *                                seamless MapLibre GL JS + OpenFreeMap 3D buildings fallback.
  * Stage 3 (< 120 m):             Inline Google StreetViewPanorama pinned to exact (lat, lng)
- *                                (or crisp zero-key notice with "Back to Sky" pill).
- *
- * Heavy libraries (maplibre-gl, Google Maps JS SDK) load LAZILY only below 2,000 km.
+ *                                + LAZY StreetViewVFXOverlay (GLSL cracked seabed, heat haze,
+ *                                salt dust, black star sky, ash/smog, frost creep, skyline
+ *                                missiles synced live to heading/pitch/zoom!).
  */
 
 import { EXPLORER_CITIES } from './sim.js';
@@ -53,12 +53,19 @@ function loadMapLibre() {
   return mapLibrePromise;
 }
 
+let svOverlayPromise = null;
+function loadStreetViewVFX() {
+  if (!svOverlayPromise) {
+    svOverlayPromise = import('./streetViewVFX.js').then((m) => m.StreetViewVFXOverlay);
+  }
+  return svOverlayPromise;
+}
+
 function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
 }
 
 function kmToMapZoom(km) {
-  // Smooth mapping: 1,500 km -> z4, 150 km -> z8, 10 km -> z12, 0.5 km -> z15.5, 0.12 km -> z17.5
   const z = 14.5 - Math.log2(Math.max(0.08, km));
   return clamp(z, 3.2, 18.2);
 }
@@ -70,16 +77,22 @@ export class SeamlessZoomPipeline {
     this.tintOverlay = tintOverlay;
     this.attributionEl = attributionEl;
     this.onLocationChange = opts.onLocationChange || null;
+    this.crackMap = opts.crackMap || null;
+    this.quality = opts.quality || 'balanced';
 
     this.hasGoogleKey = Boolean(GOOGLE_KEY);
     this.stage = 1; // 1 = Orbit, 2 = 3D Tiles / City, 3 = Street View
     this.engine2 = 'none'; // 'google3d' | 'maplibre' | 'none'
     this.loading2 = false;
+    this.loadingSVOverlay = false;
     this.failedGoogle = false;
+    this.failedStage2 = false;
+    this.failedSVOverlay = false;
 
     this.mapLibre = null;
     this.googleMap3D = null;
     this.streetView = null;
+    this.svOverlay = null;
     this.geocoder = null;
 
     this.lat = EXPLORER_CITIES[0].lat;
@@ -92,17 +105,49 @@ export class SeamlessZoomPipeline {
     this.stage3Opacity = 0;
   }
 
+  setQuality(tier) {
+    this.quality = tier;
+    this.svOverlay?.setQuality(tier);
+  }
+
   _shouldLoadStage2(altKm) {
     return altKm < 2000;
   }
 
+  async _ensureSVOverlay() {
+    if (this.svOverlay || this.loadingSVOverlay || this.failedSVOverlay) return;
+    this.loadingSVOverlay = true;
+    try {
+      const OverlayCls = await loadStreetViewVFX();
+      this.svOverlay = new OverlayCls(this.stage3Root, this.crackMap, this.quality);
+      this.svOverlay.setLocation(this.lat, this.lng);
+      if (this.streetView) {
+        this.svOverlay.bindGooglePanorama(this.streetView);
+      }
+    } catch {
+      this.svOverlay = null;
+      this.failedSVOverlay = true;
+    } finally {
+      this.loadingSVOverlay = false;
+    }
+  }
+
   async _ensureStage2() {
-    if (this.engine2 !== 'none' || this.loading2) return;
+    if (this.engine2 !== 'none' || this.loading2 || this.failedStage2) return;
     this.loading2 = true;
 
     try {
       if (this.hasGoogleKey && !this.failedGoogle) {
         try {
+          if (!window.gm_authFailure) {
+            window.gm_authFailure = () => {
+              this.failedGoogle = true;
+              this.engine2 = 'none';
+              this.googleMap3D = null;
+              this.streetView = null;
+              this._ensureStage2();
+            };
+          }
           const maps = await loadGoogleMapsSDK(GOOGLE_KEY);
           if (maps.importLibrary) {
             const { Map3DElement } = await maps.importLibrary('maps3d');
@@ -132,18 +177,6 @@ export class SeamlessZoomPipeline {
         }
       }
 
-      // Listen for Google auth failure (invalid/restricted key) to seamlessly fall back
-      if (this.hasGoogleKey && !this.failedGoogle && !window.gm_authFailure) {
-        window.gm_authFailure = () => {
-          this.failedGoogle = true;
-          this.engine2 = 'none';
-          this.googleMap3D = null;
-          this.streetView = null;
-          this._ensureStage2();
-        };
-      }
-
-      // Seamless zero-key fallback: MapLibre GL JS + OpenFreeMap 3D extruded buildings
       const maplibregl = await loadMapLibre();
       this.stage2Root.innerHTML = '';
       this.mapLibre = new maplibregl.Map({
@@ -154,12 +187,10 @@ export class SeamlessZoomPipeline {
         pitch: 56,
         bearing: -16,
         antialias: true,
-        scrollZoom: false, // Unified altitude controller owns wheel/pinch seamlessly!
+        scrollZoom: false,
         attributionControl: false
       });
-      this.mapLibre.on('load', () => {
-        this.mapLibre?.resize();
-      });
+      this.mapLibre.on('load', () => this.mapLibre?.resize());
       this.mapLibre.on('dragend', () => {
         if (!this.mapLibre) return;
         const c = this.mapLibre.getCenter();
@@ -169,9 +200,7 @@ export class SeamlessZoomPipeline {
         this.lastSyncLng = c.lng;
         this.onLocationChange?.(c.lat, c.lng);
       });
-      this.mapLibre.on('error', () => {
-        // Silently absorb external tile errors when offline/restricted
-      });
+      this.mapLibre.on('error', () => {});
       this.engine2 = 'maplibre';
       if (this.attributionEl) {
         this.attributionEl.textContent = 'OpenFreeMap · © OpenStreetMap contributors';
@@ -179,14 +208,18 @@ export class SeamlessZoomPipeline {
       }
     } catch {
       this.engine2 = 'none';
+      this.failedStage2 = true;
     } finally {
       this.loading2 = false;
     }
   }
 
   async _ensureStage3() {
+    this._ensureSVOverlay();
+
     if (this.streetView) {
       this.streetView.setPosition({ lat: this.lat, lng: this.lng });
+      this.svOverlay?.setLocation(this.lat, this.lng);
       return;
     }
 
@@ -196,16 +229,19 @@ export class SeamlessZoomPipeline {
         const { StreetViewPanorama } = maps.importLibrary
           ? await maps.importLibrary('streetView')
           : maps;
-        this.stage3Root.innerHTML = '';
-        this.streetView = new StreetViewPanorama(this.stage3Root, {
+        const host = document.createElement('div');
+        host.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:1;';
+        this.stage3Root.prepend(host);
+        this.streetView = new StreetViewPanorama(host, {
           position: { lat: this.lat, lng: this.lng },
-          pov: { heading: 185, pitch: 4 },
+          pov: { heading: 95, pitch: 2 },
           zoom: 1,
           addressControl: false,
           fullscreenControl: false,
           motionTracking: false,
           disableDefaultUI: false
         });
+        this.svOverlay?.bindGooglePanorama(this.streetView);
         if (this.attributionEl) {
           this.attributionEl.textContent = 'Google Street View';
           this.attributionEl.classList.remove('is-hidden');
@@ -216,16 +252,16 @@ export class SeamlessZoomPipeline {
       }
     }
 
-    // Zero-key clean inline fallback (never hard-crashes)
+    // Zero-key interactive fallback behind the live GLSL StreetViewVFXOverlay
     if (!this.stage3Root.dataset.fallbackMounted) {
       this.stage3Root.dataset.fallbackMounted = '1';
-      this.stage3Root.innerHTML = `
-        <div class="sv-inline-fallback">
-          <div class="sv-inline-kicker">STREET ALTITUDE · ${this.lat.toFixed(4)}°, ${this.lng.toFixed(4)}°</div>
-          <p class="sv-inline-title">Live 360° Street View</p>
-          <p class="sv-inline-sub">Set <code>VITE_GOOGLE_MAPS_API_KEY</code> in your environment to unlock live Google Street View &amp; Photorealistic 3D Tiles inside this viewport. Scroll out or tap <strong>↑ Back to Sky</strong> to return to 3D buildings and orbit.</p>
-        </div>
+      const notice = document.createElement('div');
+      notice.className = 'sv-inline-note';
+      notice.innerHTML = `
+        <div class="sv-inline-kicker">STREET ALTITUDE · ${this.lat.toFixed(4)}°, ${this.lng.toFixed(4)}°</div>
+        <p class="sv-inline-sub">Drag to look around the horizon · toggle <strong>OCEANS</strong> or <strong>LOVE</strong> to see live disaster shaders. Set <code>VITE_GOOGLE_MAPS_API_KEY</code> for live Google 360° Street View.</p>
       `;
+      this.stage3Root.appendChild(notice);
     } else {
       const k = this.stage3Root.querySelector('.sv-inline-kicker');
       if (k) k.textContent = `STREET ALTITUDE · ${this.lat.toFixed(4)}°, ${this.lng.toFixed(4)}°`;
@@ -246,6 +282,10 @@ export class SeamlessZoomPipeline {
       filters.push(`sepia(${(smooth.oxygenCollapse * 0.7).toFixed(2)})`);
       filters.push('hue-rotate(-14deg)');
     }
+    if ((smooth.oceanDrain || 0) > 0.04) {
+      filters.push(`sepia(${(smooth.oceanDrain * 0.38).toFixed(2)})`);
+      filters.push(`contrast(${(1.0 + smooth.oceanDrain * 0.14).toFixed(2)})`);
+    }
     if ((smooth.iceAge || 0) > 0.04) {
       filters.push('hue-rotate(175deg)');
       filters.push(`saturate(${(1.0 - smooth.iceAge * 0.35).toFixed(2)})`);
@@ -265,8 +305,7 @@ export class SeamlessZoomPipeline {
     if (this.tintOverlay.style.opacity !== vigStr) this.tintOverlay.style.opacity = vigStr;
   }
 
-  sync(altKm, lat, lng, planet, simSmooth) {
-    // Only engage Stage 2/3 while viewing Earth
+  sync(altKm, lat, lng, planet, simSmooth, dt = 0.016) {
     if (planet !== 'earth') {
       this.stage = 1;
       this.stage2Opacity = 0;
@@ -282,20 +321,18 @@ export class SeamlessZoomPipeline {
     this.lat = lat;
     this.lng = lng;
 
-    // Lazy trigger below 2,000 km
     if (this._shouldLoadStage2(altKm)) {
       this._ensureStage2();
     }
 
-    // Compute smooth crossfade opacities
-    // Stage 2 fades in cleanly from 1,500 km -> 650 km
-    const s2 = clamp((1500 - altKm) / 850, 0, 1);
-    // Stage 3 fades in cleanly below 120 m (0.12 km) -> 0.05 km
+    // Crossfade opacities: Orbit -> 3D City (1,500 -> 650 km) -> Street View (< 140 m)
+    const rawS2 = clamp((1500 - altKm) / 850, 0, 1);
+    const s2 = this.engine2 !== 'none' ? rawS2 : 0;
     const s3 = altKm <= 0.14 ? clamp((0.14 - altKm) / 0.09, 0, 1) : 0;
 
     this.stage2Opacity = s2;
     this.stage3Opacity = s3;
-    this.stage = s3 > 0.35 ? 3 : s2 > 0.25 ? 2 : 1;
+    this.stage = s3 > 0.35 ? 3 : rawS2 > 0.25 ? 2 : 1;
 
     this.stage2Root.style.opacity = s2.toFixed(3);
     this.stage2Root.style.pointerEvents = s2 > 0.6 && s3 < 0.4 ? 'auto' : 'none';
@@ -330,6 +367,8 @@ export class SeamlessZoomPipeline {
 
     if (s3 > 0.05) {
       this._ensureStage3();
+      this.svOverlay?.setLocation(this.lat, this.lng);
+      this.svOverlay?.update(dt, simSmooth, true);
     }
 
     if (this.attributionEl) {
@@ -338,8 +377,8 @@ export class SeamlessZoomPipeline {
 
     this._applyDisasterTint(simSmooth);
 
-    // Pause Three.js orbital loop whenever Stage 2 or 3 fully covers the viewport
-    const pauseGlobe = s2 >= 0.99 || s3 >= 0.99;
+    // Pause Three.js orbital GPU rendering whenever Stage 2 (mounted) or 3 fully covers viewport
+    const pauseGlobe = (this.engine2 !== 'none' && s2 >= 0.99) || s3 >= 0.99;
     return { stage: this.stage, pauseGlobe };
   }
 
@@ -347,11 +386,9 @@ export class SeamlessZoomPipeline {
     const q = (query || '').trim();
     if (!q) return null;
 
-    // 1. Check built-in cities instantly
     const hit = EXPLORER_CITIES.find((c) => c.name.toLowerCase().includes(q.toLowerCase()));
     if (hit) return { name: hit.name, lat: hit.lat, lng: hit.lng };
 
-    // 2. Coordinate input ("10.79, 78.70")
     const coord = q.match(/^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/);
     if (coord) {
       return {
@@ -361,7 +398,6 @@ export class SeamlessZoomPipeline {
       };
     }
 
-    // 3. Google Geocoder when key active
     if (this.hasGoogleKey && !this.failedGoogle) {
       try {
         const maps = await loadGoogleMapsSDK(GOOGLE_KEY);
@@ -375,12 +411,9 @@ export class SeamlessZoomPipeline {
             lng: first.geometry.location.lng()
           };
         }
-      } catch {
-        // Fall through to Nominatim
-      }
+      } catch {}
     }
 
-    // 4. OpenStreetMap Nominatim free fallback
     try {
       const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`);
       const data = await res.json();
@@ -391,13 +424,13 @@ export class SeamlessZoomPipeline {
           lng: parseFloat(data[0].lon)
         };
       }
-    } catch {
-      // ignore offline
-    }
+    } catch {}
     return null;
   }
 
   dispose() {
+    this.svOverlay?.dispose();
+    this.svOverlay = null;
     this.mapLibre?.remove();
     this.mapLibre = null;
     this.googleMap3D = null;
