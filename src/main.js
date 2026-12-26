@@ -28,6 +28,7 @@ const btnSpin = el('btn-spin-toggle');
 const iconSpinPause = el('icon-spin-pause');
 const iconSpinPlay = el('icon-spin-play');
 const altBadge = el('alt-badge');
+const btnMapMode = el('btn-map-mode');
 const btnBackToSky = el('btn-back-to-sky');
 const searchForm = el('place-search-form');
 const searchInput = el('place-search-input');
@@ -325,6 +326,11 @@ btnSpin.addEventListener('click', () => scene.toggleAutoRotate());
 
 // Back to Sky & Quick Place Search
 btnBackToSky.addEventListener('click', () => scene.returnToOrbit());
+btnMapMode.addEventListener('click', () => {
+  const mode = zoomPipeline.toggleMapMode();
+  btnMapMode.textContent = mode === 'hybrid' ? 'HYBRID' : 'MAP';
+  btnMapMode.classList.toggle('is-vector', mode === 'vector');
+});
 btnDiveCity.addEventListener('click', () => diveToCity(EXPLORER_CITIES[0], 12));
 
 searchForm.addEventListener('submit', async (e) => {
@@ -535,6 +541,7 @@ function syncHUD(snap) {
     lastUI.stage = stageState.stage;
     const onSurface = stageState.stage >= 2;
     btnBackToSky.classList.toggle('is-hidden', !onSurface);
+    btnMapMode.classList.toggle('is-hidden', stageState.stage !== 2);
     document.body.classList.toggle('is-stage-surface', onSurface);
   }
   const zoomingMid = scene.altitudeKm < 4200 && scene.altitudeKm > 700 && snap.planet === 'earth';
@@ -553,9 +560,9 @@ function frame(ts) {
   const now = typeof ts === 'number' ? ts : performance.now();
   const elapsedMs = now - lastTs;
 
-  // Frame-rate cap pacing (30 / 60 / MAX)
+  // Frame-rate cap pacing (30 / 60 / MAX) with 60Hz jitter tolerance
   if (fpsCap > 0) {
-    const minMs = fpsCap === 30 ? 32.2 : 15.2;
+    const minMs = fpsCap === 30 ? 31.8 : 14.5;
     if (elapsedMs < minMs) return;
   }
 

@@ -58,6 +58,7 @@ body {
   position: absolute;
   inset: 0;
   z-index: 0;
+  contain: layout style paint;
 }
 
 #canvas-root canvas {
@@ -888,6 +889,7 @@ body.layers-are-closed .editor-pill {
   pointer-events: none;
   transition: opacity 0.16s linear;
   will-change: opacity;
+  contain: layout style paint;
   background: #05080f;
 }
 
@@ -955,6 +957,35 @@ body.is-stage-surface .hero-readout {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.06em;
   white-space: nowrap;
+}
+
+.map-mode-pill {
+  appearance: none;
+  height: 32px;
+  padding: 0 0.78rem;
+  border-radius: 999px;
+  border: 1px solid rgba(16, 185, 129, 0.55);
+  background: rgba(16, 185, 129, 0.24);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  color: #ecfdf5;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.map-mode-pill:hover {
+  background: rgba(16, 185, 129, 0.42);
+}
+
+.map-mode-pill.is-vector {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(14, 16, 22, 0.78);
+  color: #e2e8f0;
 }
 
 .back-to-sky-pill {

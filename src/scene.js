@@ -102,7 +102,7 @@ export class PlanetScene {
       antialias: true,
       alpha: false,
       powerPreference: 'high-performance',
-      preserveDrawingBuffer: true
+      preserveDrawingBuffer: false
     });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
@@ -662,6 +662,8 @@ export class PlanetScene {
   }
 
   capturePNG() {
+    if (this.useComposer) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
     return this.renderer.domElement.toDataURL('image/png');
   }
 
