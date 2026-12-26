@@ -93,6 +93,18 @@ export class PlanetScene {
     this._raycaster = new THREE.Raycaster();
     this._ndc = new THREE.Vector2();
     this._hitLocal = new THREE.Vector3();
+    this._reticleNdc = new THREE.Vector2(0, 0);
+    this._reticleDir = new THREE.Vector3();
+    this.reticle = { lat: 20, lng: 0 };
+
+    // Continuous unified zoom altitude (12,000 km -> 0.02 km / 20 m street level)
+    this.minAltitudeKm = 0.02;
+    this.maxAltitudeKm = 14000;
+    this.altitudeKm = 9500;
+    this.targetAltitudeKm = 9500;
+    this.diving = false;
+    this.diveTheta = 1.48;
+    this.divePhi = 1.38;
 
     this._initPostProcessing();
     this._initStarfield();
@@ -493,7 +505,8 @@ export class PlanetScene {
         const pts = Array.from(this.pointers.values());
         const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
         if (this.lastPinchDist > 0) {
-          this.targetRadius = THREE.MathUtils.clamp(this.targetRadius + (this.lastPinchDist - dist) * 0.0085, this.minRadius, this.maxRadius);
+          const ratio = this.lastPinchDist / Math.max(dist, 1);
+          this.adjustAltitudeByFactor(Math.pow(ratio, 2.2));
         }
         this.lastPinchDist = dist;
       }
@@ -514,10 +527,57 @@ export class PlanetScene {
       'wheel',
       (e) => {
         e.preventDefault();
-        this.targetRadius = THREE.MathUtils.clamp(this.targetRadius + e.deltaY * 0.0026, this.minRadius, this.maxRadius);
+        const factor = Math.exp(e.deltaY * 0.0022);
+        this.adjustAltitudeByFactor(factor);
       },
       { passive: false }
     );
+  }
+
+  adjustAltitudeByFactor(factor) {
+    this.diving = false;
+    this.targetAltitudeKm = THREE.MathUtils.clamp(this.targetAltitudeKm * factor, this.minAltitudeKm, this.maxAltitudeKm);
+  }
+
+  flyToLatLng(lat, lng, targetAltKm = 18) {
+    this.autoRotate = false;
+    this.callbacks.onAutoRotateChange?.(false);
+    // Compute local unit vector matching SphereGeometry equirectangular UV convention
+    const phiRad = (90 - lat) * (Math.PI / 180);
+    const thetaRad = (lng + 180) * (Math.PI / 180);
+    this._reticleDir.set(
+      -Math.sin(phiRad) * Math.cos(thetaRad),
+      Math.cos(phiRad),
+      Math.sin(phiRad) * Math.sin(thetaRad)
+    );
+    // Rotate into current world space via planetSpinGroup matrix
+    this._reticleDir.transformDirection(this.planetSpinGroup.matrixWorld).normalize();
+    this.divePhi = THREE.MathUtils.clamp(Math.acos(THREE.MathUtils.clamp(this._reticleDir.y, -1, 1)), 0.25, Math.PI - 0.25);
+    this.diveTheta = Math.atan2(this._reticleDir.x, this._reticleDir.z);
+    this.reticle.lat = lat;
+    this.reticle.lng = lng;
+    this.targetAltitudeKm = THREE.MathUtils.clamp(targetAltKm, this.minAltitudeKm, this.maxAltitudeKm);
+    this.diving = true;
+  }
+
+  returnToOrbit() {
+    this.diving = false;
+    this.targetAltitudeKm = this.width < 768 ? 11200 : 9500;
+  }
+
+  _updateReticleLatLng() {
+    // Keep exact searched lat/lng while diving or below 1,500 km
+    if (this.altitudeKm < 1500 || this.diving) return;
+    this._raycaster.setFromCamera(this._reticleNdc, this.camera);
+    const hits = this._raycaster.intersectObject(this.earthMesh, false);
+    if (hits.length > 0) {
+      this._hitLocal.copy(hits[0].point);
+      this.earthMesh.worldToLocal(this._hitLocal).normalize();
+      const lat = Math.asin(THREE.MathUtils.clamp(this._hitLocal.y, -1, 1)) * (180 / Math.PI);
+      const lng = Math.atan2(this._hitLocal.z, -this._hitLocal.x) * (180 / Math.PI) - 180;
+      this.reticle.lat = lat;
+      this.reticle.lng = ((lng + 540) % 360) - 180;
+    }
   }
 
   _defaultRadius() {
@@ -546,7 +606,8 @@ export class PlanetScene {
   }
 
   zoomStep(delta) {
-    this.targetRadius = THREE.MathUtils.clamp(this.targetRadius + delta, this.minRadius, this.maxRadius);
+    // Positive delta zooms out, negative zooms in
+    this.adjustAltitudeByFactor(delta < 0 ? 0.55 : 1.82);
   }
 
   triggerShockwave(isMoon = false) {
@@ -554,8 +615,15 @@ export class PlanetScene {
   }
 
   reset() {
-    this.targetRadius = this._defaultRadius();
+    this.diving = false;
+    this.targetAltitudeKm = this.width < 768 ? 11200 : 9500;
     this.vfx.reset();
+  }
+
+  stepAltitudeOnly(dt) {
+    const logCurAlt = Math.log(Math.max(this.minAltitudeKm, this.altitudeKm));
+    const logTgtAlt = Math.log(Math.max(this.minAltitudeKm, this.targetAltitudeKm));
+    this.altitudeKm = Math.exp(THREE.MathUtils.lerp(logCurAlt, logTgtAlt, 1 - Math.exp(-4.6 * dt)));
   }
 
   resize() {
@@ -638,15 +706,36 @@ export class PlanetScene {
     this.moonUniforms.uFracture.value = smooth.moonMissing;
     this.starUniforms.uTime.value = simTime;
 
-    if (!this.isDragging && this.autoRotate) {
-      this.spherical.theta += dt * 0.012;
+    // Smooth logarithmic altitude interpolation (14,000 km -> 0.02 km)
+    const logCurAlt = Math.log(Math.max(this.minAltitudeKm, this.altitudeKm));
+    const logTgtAlt = Math.log(Math.max(this.minAltitudeKm, this.targetAltitudeKm));
+    this.altitudeKm = Math.exp(THREE.MathUtils.lerp(logCurAlt, logTgtAlt, 1 - Math.exp(-4.6 * dt)));
+
+    // Map Stage 1 orbital altitude [1,500 km .. 14,000 km] cleanly to sphere radius [1.55 .. 4.95]
+    const altNorm = THREE.MathUtils.clamp((Math.log(Math.max(1500, this.altitudeKm)) - Math.log(1500)) / (Math.log(10500) - Math.log(1500)), 0, 1.3);
+    this.targetRadius = THREE.MathUtils.lerp(1.52, this._defaultRadius(), altNorm);
+
+    if (this.diving) {
+      let dTheta = this.diveTheta - this.spherical.theta;
+      while (dTheta > Math.PI) dTheta -= Math.PI * 2;
+      while (dTheta < -Math.PI) dTheta += Math.PI * 2;
+      const amt = 1 - Math.exp(-4.0 * dt);
+      this.spherical.theta += dTheta * amt;
+      this.spherical.phi = THREE.MathUtils.lerp(this.spherical.phi, this.divePhi, amt);
+      if (Math.abs(dTheta) < 0.01 && Math.abs(this.altitudeKm - this.targetAltitudeKm) < 1) {
+        this.diving = false;
+      }
+    } else {
+      if (!this.isDragging && this.autoRotate && this.altitudeKm > 2000) {
+        this.spherical.theta += dt * 0.012;
+      }
+      this.spherical.theta += this.vel.theta;
+      this.spherical.phi = THREE.MathUtils.clamp(this.spherical.phi + this.vel.phi, 0.25, Math.PI - 0.25);
     }
-    this.spherical.theta += this.vel.theta;
-    this.spherical.phi = THREE.MathUtils.clamp(this.spherical.phi + this.vel.phi, 0.25, Math.PI - 0.25);
     const damp = Math.exp(-5.8 * dt);
     this.vel.theta *= damp;
     this.vel.phi *= damp;
-    this.spherical.radius = THREE.MathUtils.lerp(this.spherical.radius, this.targetRadius, 1 - Math.exp(-5.0 * dt));
+    this.spherical.radius = THREE.MathUtils.lerp(this.spherical.radius, this.targetRadius, 1 - Math.exp(-5.6 * dt));
 
     const r = this.spherical.radius;
     const sinPhi = Math.sin(this.spherical.phi);
@@ -661,14 +750,15 @@ export class PlanetScene {
       cz += (Math.random() - 0.5) * amp;
     }
 
-    // Offset camera subtly based on viewport layout so the planet stays hero-centered
     const isDesktop = this.width >= 1024;
     const isMobile = this.width < 768;
-    const targetX = isDesktop ? 0.36 : 0; // Give clean space for right-side Layers panel
-    const targetY = isMobile ? -0.45 : -0.14; // Lift hero globe above bottom sheet / readout
+    const targetX = isDesktop ? 0.36 * THREE.MathUtils.clamp((this.altitudeKm - 1500) / 5000, 0, 1) : 0;
+    const targetY = isMobile ? -0.45 * THREE.MathUtils.clamp((this.altitudeKm - 1500) / 5000, 0, 1) : -0.14 * THREE.MathUtils.clamp((this.altitudeKm - 1500) / 5000, 0, 1);
 
     this.camera.position.set(cx + targetX * 0.25, cy + targetY * 0.12, cz);
     this.camera.lookAt(targetX, targetY, 0);
+
+    this._updateReticleLatLng();
 
     this.vfx.update(snapshot, dt, this.camera);
 

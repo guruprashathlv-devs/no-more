@@ -1,25 +1,36 @@
 /**
- * NO MORE v3 — Entry Point
+ * NO MORE v4 — Entry Point
+ * - Unified Seamless 3-Stage Zoom (Orbit -> 3D Tiles/MapLibre -> Inline Street View)
  * - Auto-Rotate Play/Pause (button + Space shortcut; drag pauses cleanly)
  * - Closeable × Layers Panel (minimized bottom pill on mobile < 768px)
  * - Reordered Layers: PHYSICAL REALITY -> DISASTERS -> CONCEPTS -> PEOPLE
- * - Lazy-loaded Street View & MapLibre 3D City Explorer (pauses WebGL while open)
- * - Live Planetary Health Bar, Disaster Combo Chain Log & Snapshot PNG export
+ * - Quick Place Search Bar (built-in 10 cities + coords + Google Geocoder / Nominatim)
+ * - Pauses Three.js orbital GPU rendering when Stage 2 or 3 fully covers the viewport
  * - Throttled ~10 Hz dirty-checked HUD updates
  */
 
 import { EXPLORER_CITIES, LAYER_GROUPS, RealitySim } from './sim.js';
 import { PlanetScene } from './scene.js';
 import { AudioEngine } from './audio.js';
+import { SeamlessZoomPipeline } from './zoomPipeline.js';
 
 const el = (id) => document.getElementById(id);
 
 const canvasRoot = el('canvas-root');
+const stage2Root = el('stage2-root');
+const stage3Root = el('stage3-root');
+const disasterTint = el('disaster-tint');
+const mapAttribution = el('map-attribution');
+
 const btnEarth = el('btn-planet-earth');
 const btnMars = el('btn-planet-mars');
 const btnSpin = el('btn-spin-toggle');
 const iconSpinPause = el('icon-spin-pause');
 const iconSpinPlay = el('icon-spin-play');
+const altBadge = el('alt-badge');
+const btnBackToSky = el('btn-back-to-sky');
+const searchForm = el('place-search-form');
+const searchInput = el('place-search-input');
 const btnQuality = el('btn-quality');
 const qualityLabel = el('quality-label');
 const btnSnapshot = el('btn-snapshot');
@@ -34,8 +45,7 @@ const comboBadge = el('combo-badge');
 const healthBar = el('health-bar');
 const healthBarWrap = el('health-bar-wrap');
 const timelineSlider = el('timeline-slider');
-const btnOpenExplorer = el('btn-open-explorer');
-const explorerModal = el('explorer-modal');
+const btnDiveCity = el('btn-dive-city');
 
 const layersPanel = el('layers-panel');
 const btnCloseLayers = el('btn-close-layers');
@@ -62,9 +72,8 @@ const EYE_OFF = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" str
 
 const audio = new AudioEngine();
 let scene = null;
-let explorerInstance = null;
-let isExplorerOpen = false;
 let isHidden = document.hidden;
+let stageState = { stage: 1, pauseGlobe: false };
 
 function syncSpinButton(spinning) {
   btnSpin.setAttribute('aria-pressed', String(spinning));
@@ -79,30 +88,27 @@ function setLayersOpen(open) {
   document.body.classList.toggle('layers-are-closed', !open);
 }
 
+function formatAltitude(km) {
+  if (km >= 1000) return `${Math.round(km).toLocaleString()} km`;
+  if (km >= 10) return `${km.toFixed(1)} km`;
+  if (km >= 1) return `${km.toFixed(2)} km`;
+  return `${Math.max(1, Math.round(km * 1000))} m`;
+}
+
+function diveToCity(city = EXPLORER_CITIES[0], targetAltKm = 12) {
+  if (sim.planet !== 'earth') sim.setPlanet('earth');
+  scene.flyToLatLng(city.lat, city.lng, targetAltKm);
+  headlineEl.textContent = `Diving to ${city.name}. Scroll in for street altitude.`;
+}
+
 function pauseRenderLoop() {
   scene?.renderer.setAnimationLoop(null);
 }
 
 function resumeRenderLoop() {
-  if (isHidden || isExplorerOpen || !scene) return;
+  if (isHidden || !scene) return;
   lastTs = performance.now();
   scene.renderer.setAnimationLoop(frame);
-}
-
-async function openCityExplorer(city = EXPLORER_CITIES[0]) {
-  isExplorerOpen = true;
-  pauseRenderLoop(); // Free mobile GPU completely while Street View / MapLibre is open
-  if (!explorerInstance) {
-    const { StreetViewExplorer } = await import('./explorer.js');
-    explorerInstance = new StreetViewExplorer(explorerModal, {
-      onClose: () => {
-        isExplorerOpen = false;
-        resumeRenderLoop();
-      },
-      getStatus: () => sim.getActiveExplorerStatus()
-    });
-  }
-  await explorerInstance.open(city);
 }
 
 const sim = new RealitySim({
@@ -127,17 +133,76 @@ const sim = new RealitySim({
 
 scene = new PlanetScene(canvasRoot, {
   onAutoRotateChange: (spinning) => syncSpinButton(spinning),
-  onCityDoubleClick: (city) => openCityExplorer(city)
+  onCityDoubleClick: (city) => diveToCity(city, 12)
 });
+
+const zoomPipeline = new SeamlessZoomPipeline(
+  stage2Root,
+  stage3Root,
+  disasterTint,
+  mapAttribution,
+  {
+    onLocationChange: (lat, lng) => {
+      scene.reticle.lat = lat;
+      scene.reticle.lng = lng;
+    }
+  }
+);
+
 qualityLabel.textContent = scene.quality.toUpperCase();
 syncSpinButton(scene.autoRotate);
 
 // On mobile (< 768px) and tablet (768–1023px), default Layers panel CLOSED so globe fills the screen
-if (window.innerWidth < 1024) {
-  setLayersOpen(false);
-} else {
-  setLayersOpen(true);
+setLayersOpen(window.innerWidth >= 1024);
+
+// Forward wheel / two-finger pinch inside Stage 2 & Stage 3 so zooming never gets trapped
+function handleStageWheel(e) {
+  e.preventDefault();
+  scene.adjustAltitudeByFactor(Math.exp(e.deltaY * 0.0022));
 }
+stage2Root.addEventListener('wheel', handleStageWheel, { passive: false });
+
+// In Stage 3 Street View, only trigger zoom-out on scroll-out / ctrl-wheel so dragging looks around 360°
+stage3Root.addEventListener(
+  'wheel',
+  (e) => {
+    if (e.deltaY > 0 || e.ctrlKey || !zoomPipeline.streetView) {
+      e.preventDefault();
+      scene.adjustAltitudeByFactor(Math.exp(e.deltaY * 0.0026));
+    }
+  },
+  { passive: false }
+);
+
+// Two-finger pinch altitude pass-through on Stage 2 (mobile)
+const stagePointers = new Map();
+let stagePinchDist = 0;
+stage2Root.addEventListener('pointerdown', (e) => {
+  stagePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (stagePointers.size === 2) {
+    const pts = Array.from(stagePointers.values());
+    stagePinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+  }
+});
+stage2Root.addEventListener('pointermove', (e) => {
+  if (!stagePointers.has(e.pointerId)) return;
+  stagePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (stagePointers.size === 2) {
+    const pts = Array.from(stagePointers.values());
+    const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    if (stagePinchDist > 0) {
+      const ratio = stagePinchDist / Math.max(dist, 1);
+      scene.adjustAltitudeByFactor(Math.pow(ratio, 2.2));
+    }
+    stagePinchDist = dist;
+  }
+});
+const clearStagePtr = (e) => {
+  stagePointers.delete(e.pointerId);
+  if (stagePointers.size < 2) stagePinchDist = 0;
+};
+stage2Root.addEventListener('pointerup', clearStagePtr);
+stage2Root.addEventListener('pointercancel', clearStagePtr);
 
 function formatPop(planet, num) {
   return `${planet.toUpperCase()} · ${Math.max(0, Math.round(num)).toLocaleString()}`;
@@ -149,7 +214,7 @@ function syncHeaderAndFx() {
   const sel = sim.getLayer(sim.selectedLayerId);
   if (sel) {
     fxLayerName.textContent = `${sel.label} · INTENSITY`;
-    const activeVal = sel.isDisaster ? (sel.visible ? sel.opacity : 0) : (sel.visible ? sel.opacity : 0);
+    const activeVal = sel.visible ? sel.opacity : 0;
     fxSlider.value = String(activeVal);
     fxVal.textContent = `${Math.round(activeVal * 100)}%`;
   }
@@ -183,7 +248,7 @@ function renderLayersPanel() {
 
       const eye = document.createElement('button');
       eye.type = 'button';
-      eye.className = `eye-btn${layer.isDisaster ? (layer.visible ? '' : ' is-off') : (!layer.visible ? ' is-off' : '')}`;
+      eye.className = `eye-btn${!layer.visible ? ' is-off' : ''}`;
       eye.setAttribute('aria-label', `Toggle ${layer.label}`);
       eye.innerHTML = layer.visible ? EYE_ON : EYE_OFF;
       eye.addEventListener('click', (e) => {
@@ -209,7 +274,7 @@ function renderLayersPanel() {
       row.append(eye, thumb, name, pct);
       row.addEventListener('click', () => {
         if (layer.id === 'cities') {
-          openCityExplorer(EXPLORER_CITIES[0]);
+          diveToCity(EXPLORER_CITIES[0], 12);
         } else {
           sim.selectLayer(layer.id);
         }
@@ -218,12 +283,12 @@ function renderLayersPanel() {
     });
 
     if (group.id === 'people') {
-      const expBtn = document.createElement('button');
-      expBtn.type = 'button';
-      expBtn.className = 'explore-inline-btn';
-      expBtn.textContent = 'EXPLORE STREET VIEW / 3D CITIES';
-      expBtn.addEventListener('click', () => openCityExplorer(EXPLORER_CITIES[0]));
-      layersList.appendChild(expBtn);
+      const diveBtn = document.createElement('button');
+      diveBtn.type = 'button';
+      diveBtn.className = 'explore-inline-btn';
+      diveBtn.textContent = 'DIVE INTO 3D CITIES / STREET VIEW';
+      diveBtn.addEventListener('click', () => diveToCity(EXPLORER_CITIES[0], 12));
+      layersList.appendChild(diveBtn);
     }
   });
 }
@@ -233,8 +298,33 @@ syncHeaderAndFx();
 
 // Planet & Spin controls
 btnEarth.addEventListener('click', () => { audio.unlock(); sim.setPlanet('earth'); });
-btnMars.addEventListener('click', () => { audio.unlock(); sim.setPlanet('mars'); });
+btnMars.addEventListener('click', () => {
+  audio.unlock();
+  scene.returnToOrbit();
+  sim.setPlanet('mars');
+});
 btnSpin.addEventListener('click', () => scene.toggleAutoRotate());
+
+// Back to Sky & Quick Place Search
+btnBackToSky.addEventListener('click', () => scene.returnToOrbit());
+btnDiveCity.addEventListener('click', () => diveToCity(EXPLORER_CITIES[0], 12));
+
+searchForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const q = searchInput.value.trim();
+  if (!q) return;
+  audio.unlock();
+  const prevPlaceholder = searchInput.placeholder;
+  searchInput.placeholder = 'Searching...';
+  const hit = await zoomPipeline.searchPlace(q);
+  searchInput.placeholder = prevPlaceholder;
+  if (hit) {
+    searchInput.blur();
+    diveToCity(hit, 12);
+  } else {
+    headlineEl.textContent = `Could not find "${q}". Try Tokyo, Tiruchirappalli, or lat, lng.`;
+  }
+});
 
 // Quality tier cycle
 const TIERS = ['low', 'balanced', 'ultra'];
@@ -271,9 +361,6 @@ btnCloseLayers.addEventListener('click', () => setLayersOpen(false));
 btnReopenLayers.addEventListener('click', () => setLayersOpen(true));
 sheetHandle.addEventListener('click', () => setLayersOpen(layersPanel.classList.contains('is-closed')));
 
-// Street View Explorer button
-btnOpenExplorer.addEventListener('click', () => openCityExplorer(EXPLORER_CITIES[0]));
-
 // fx intensity slider
 btnFx.addEventListener('click', () => {
   const hidden = fxBar.classList.toggle('is-hidden');
@@ -304,6 +391,7 @@ timelineSlider.addEventListener('input', (e) => sim.setTimeNorm(parseFloat(e.tar
 document.querySelectorAll('.preset-chip[data-preset]').forEach((chip) => {
   chip.addEventListener('click', () => {
     audio.unlock();
+    if (chip.dataset.preset === 'go-mars') scene.returnToOrbit();
     sim.applyPreset(chip.dataset.preset);
   });
 });
@@ -327,10 +415,10 @@ btnUndo.addEventListener('click', () => { audio.unlock(); sim.undo(); });
 btnZoomIn.addEventListener('click', () => scene.zoomStep(-0.55));
 btnZoomOut.addEventListener('click', () => scene.zoomStep(0.55));
 
-// Keyboard shortcuts (Space = spin/pause, Ctrl+Z = undo, R = restore, M = mute, Esc = close Explorer)
+// Keyboard shortcuts (Space = spin/pause, Ctrl+Z = undo, R = restore, M = mute, Esc = return to sky)
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && isExplorerOpen) {
-    explorerInstance?.close();
+  if (e.key === 'Escape' && stageState.stage >= 2) {
+    scene.returnToOrbit();
     return;
   }
   if (e.target.tagName === 'INPUT') return;
@@ -349,7 +437,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 // Dirty-checked throttled HUD updates (~10 Hz)
-const lastUI = { time: '', head: '', pop: '', slider: -1, health: -1, combo: '' };
+const lastUI = { time: '', head: '', pop: '', slider: -1, health: -1, combo: '', alt: '', stage: -1, zoomingMid: false };
 function syncHUD(snap) {
   if (snap.timeLabel !== lastUI.time) { lastUI.time = snap.timeLabel; timeLabelEl.textContent = snap.timeLabel; }
   if (snap.headline !== lastUI.head) { lastUI.head = snap.headline; headlineEl.textContent = snap.headline; }
@@ -372,18 +460,48 @@ function syncHUD(snap) {
     comboBadge.textContent = comboStr;
     comboBadge.classList.toggle('is-hidden', !comboStr);
   }
+  const altStr = formatAltitude(scene.altitudeKm);
+  if (altStr !== lastUI.alt) {
+    lastUI.alt = altStr;
+    altBadge.textContent = altStr;
+  }
+  if (stageState.stage !== lastUI.stage) {
+    lastUI.stage = stageState.stage;
+    const onSurface = stageState.stage >= 2;
+    btnBackToSky.classList.toggle('is-hidden', !onSurface);
+    document.body.classList.toggle('is-stage-surface', onSurface);
+  }
+  const zoomingMid = scene.altitudeKm < 4200 && scene.altitudeKm > 700 && snap.planet === 'earth';
+  if (zoomingMid !== lastUI.zoomingMid) {
+    lastUI.zoomingMid = zoomingMid;
+    document.body.classList.toggle('is-zooming-mid', zoomingMid);
+  }
 }
 
 let lastTs = performance.now();
 let hudAccum = 0;
 function frame(ts) {
-  if (isHidden || isExplorerOpen) return;
+  if (isHidden) return;
   const now = typeof ts === 'number' ? ts : performance.now();
   const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
   lastTs = now;
 
   const snap = sim.step(dt);
-  scene.update(snap, dt);
+
+  if (stageState.pauseGlobe && snap.planet === 'earth') {
+    // Pause Three.js orbital GPU rendering completely while Stage 2/3 fills the viewport
+    scene.stepAltitudeOnly(dt);
+  } else {
+    scene.update(snap, dt);
+  }
+
+  stageState = zoomPipeline.sync(
+    scene.altitudeKm,
+    scene.reticle.lat,
+    scene.reticle.lng,
+    snap.planet,
+    snap.smooth
+  );
 
   hudAccum += dt;
   if (hudAccum >= 0.1) { // ~10 Hz HUD throttle
@@ -403,6 +521,7 @@ resumeRenderLoop();
 window.__NO_MORE__ = {
   sim,
   scene,
-  getPerfReport: () => scene.getPerfReport(),
-  openExplorer: openCityExplorer
+  zoomPipeline,
+  diveToCity,
+  getPerfReport: () => scene.getPerfReport()
 };
